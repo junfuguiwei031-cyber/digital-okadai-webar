@@ -42,6 +42,7 @@
   .btn:disabled { opacity: 0.4; }
   #lineBanner { display: none; background: #06c755; color: #fff; border-radius: 10px; padding: 10px; margin: 10px 0; font-size: 13px; }
   #lineBanner a { color: #fff; font-weight: 700; }
+  #hats { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
   #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
   #info { position: fixed; left: 8px; right: 8px; bottom: 80px; z-index: 7; display: none; font-size: 14px; line-height: 1.6; }
   #info h3 { margin: 0 0 4px; font-size: 17px; }
@@ -68,6 +69,7 @@
 <video id="cam" playsinline muted autoplay></video>
 <canvas id="view"></canvas>
 <canvas id="fx"></canvas>
+<canvas id="hats"></canvas>
 
 <div id="start">
   <div class="card panel">
@@ -122,6 +124,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ===== エラーを画面に表示（原因調査用）=====
 const errBox = document.getElementById('err');
@@ -361,7 +364,7 @@ function updateLabels(force = false) {
 function updateHud() {
   if (state.mode === 'present') {
     ui.nearest.textContent = PARAM_AUDIENCE ? 'スマホを動かして、周りを見回してみてください' : `プレゼンモード：${PRES_STEPS[pres.step].name}`;
-    ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人` : '人物モード OFF';
+    ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人　帽子 ${tracks.filter(t => t.hatObj).length}人` : '人物モード OFF';
     ui.status2.textContent = pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`;
     return;
   }
@@ -473,7 +476,9 @@ const vis = {
 };
 const GESTURES = {
   Open_Palm: { emoji: '👋', label: 'パー：みんなジャンプ！', run: () => bounceAll() },
-  Victory: { emoji: '✌️', label: 'ピース：カラフル＆高速回転！', run: () => { anim.rainbowUntil = performance.now() + 5000; anim.spinBoostUntil = performance.now() / 1000 + 5; } },
+  // チョキ・グーは「した人」に帽子をかぶせる／外す（下の帽子の処理で扱う）
+  Victory: { emoji: '✌️', label: 'チョキ：帽子をかぶせる', perPerson: true },
+  Closed_Fist: { emoji: '✊', label: 'グー：帽子を外す', perPerson: true },
   Thumb_Up: { emoji: '👍', label: 'グッド：最寄りの案内を表示', run: () => {
     if (state.mode === 'present') { presBurst(pres.title.obj.getWorldPosition(new THREE.Vector3()), 120); return; }
     const near = [...state.spots].sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9))[0];
@@ -494,14 +499,15 @@ async function loadVision(enableAfter = true) {
       });
       vis.gesture = await GestureRecognizer.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: GESTURE_MODEL, delegate },
-        runningMode: 'VIDEO', numHands: 1
+        runningMode: 'VIDEO', numHands: 4
       });
     };
     try { await make('GPU'); } catch (e) { console.warn('GPUで準備できないためCPUで実行します', e); await make('CPU'); }
     vis.status = 'on';
+    loadHats();   // 帽子のモデルも準備しておく
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
     vis.enabled = enableAfter || (state.mode === 'present' && pres.step >= 3 && !PARAM_AUDIENCE);
-    if (enableAfter) showMsg('人物モード ON：人が映ると反応します。パー👋・ピース✌️・グッド👍を試してください', 4000);
+    if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子をかぶり、グー✊で外れます。パー👋・グッド👍も試してください', 4000);
   } catch (e) {
     vis.status = 'error';
     reportError('人物モード', e);
@@ -525,14 +531,17 @@ $('btnPerson').addEventListener('click', () => {
   if (!state.stream) { showMsg('カメラが使えないため、人物モードは使えません'); return; }
   if (!vis.pose) { loadVision(); return; }
   vis.enabled = !vis.enabled;
-  if (!vis.enabled) { vis.persons = []; vis.hasMask = false; fxCtx.clearRect(0, 0, fx.width, fx.height); }
+  if (!vis.enabled) { vis.persons = []; vis.hasMask = false; fxCtx.clearRect(0, 0, fx.width, fx.height); clearHats(); }
   updatePersonButtons(); updateHud();
 });
 $('btnOcc').addEventListener('click', () => { vis.occlusion = !vis.occlusion; updatePersonButtons(); });
 
 function runPose(ts) {
   const r = vis.pose.detectForVideo(ui.cam, ts);
-  vis.persons = (r.landmarks || []).map(lm => ({ nose: lm[0], ls: lm[11], rs: lm[12] }));
+  vis.persons = (r.landmarks || []).map(lm => ({
+    nose: lm[0], le: lm[2], re: lm[5], lear: lm[7], rear: lm[8], ls: lm[11], rs: lm[12], lw: lm[15], rw: lm[16]
+  }));
+  updateTracks(vis.persons, performance.now());
   const masks = r.segmentationMasks || [];
   if (masks.length) {
     const w = masks[0].width, h = masks[0].height;
@@ -562,20 +571,172 @@ function runPose(ts) {
 
 function runGesture(ts) {
   const r = vis.gesture.recognizeForVideo(ui.cam, ts);
-  const top = r.gestures && r.gestures[0] && r.gestures[0][0];
-  const name = top && top.score > 0.6 ? top.categoryName : 'None';
-  const hand = r.landmarks && r.landmarks[0];
-  vis.handPos = hand ? hand[9] : null;
+  const hands = r.landmarks || [];
+  let global = null;   // 人を特定しないジェスチャー（パー・グッド）
+  hands.forEach((lm, i) => {
+    const top = r.gestures && r.gestures[i] && r.gestures[i][0];
+    const name = top && top.score > 0.6 ? top.categoryName : 'None';
+    if (GESTURES[name] && GESTURES[name].perPerson) {
+      const t = nearestTrackForHand(lm[0]);
+      if (t) personGesture(t, name, lm[9]);
+    } else if (!global) {
+      global = { name, pos: lm[9] };
+    }
+  });
+  vis.handPos = global ? global.pos : null;
+  const name = global ? global.name : 'None';
   if (name === vis.streak.name) vis.streak.n++; else vis.streak = { name, n: 1 };
   const g = GESTURES[name];
   const now = performance.now();
-  if (g && vis.streak.n === 3 && now - vis.lastFire > 1500) {   // 3回続けて同じジェスチャーなら発動
+  if (g && g.run && vis.streak.n === 3 && now - vis.lastFire > 1500) {   // 3回続けて同じジェスチャーなら発動
     vis.lastFire = now;
     vis.lastGesture = name; vis.lastGestureAt = now;
     g.run();
     showMsg(`${g.emoji} ${g.label}`, 1500);
     updateHud();
   }
+}
+
+// ===== 帽子（チョキをした人にかぶせる・グーで外す）=====
+const HAT_MODELS = [
+  // widthFactor：耳と耳の間隔に対する帽子の幅、lift：耳の位置から帽子の底までの高さ（耳の間隔の何倍か）、tilt：少し上から見せる角度
+  { id: 'mdl_prop_hat_santa_v01', url: 'models/mdl_prop_hat_santa_v01.glb', widthFactor: 1.5, lift: 0.55, tilt: 10 },
+  { id: 'mdl_prop_hat_fisherman_v01', url: 'models/mdl_prop_hat_fisherman_v01.glb', widthFactor: 2.0, lift: 0.6, tilt: 10 }
+];
+const hatCanvas = $('hats');
+const hatRenderer = new THREE.WebGLRenderer({ canvas: hatCanvas, antialias: true, alpha: true });
+hatRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+hatRenderer.setSize(window.innerWidth, window.innerHeight);
+hatRenderer.outputColorSpace = THREE.SRGBColorSpace;
+const hatScene = new THREE.Scene();
+hatScene.add(new THREE.HemisphereLight(0xffffff, 0x666666, 1.8));
+const hatLight = new THREE.DirectionalLight(0xffffff, 1.6); hatLight.position.set(0.3, 1, 1); hatScene.add(hatLight);
+// 画面のピクセル座標で置くための正射影カメラ（x：右、y：上がマイナス）
+const hatCam = new THREE.OrthographicCamera(0, window.innerWidth, 0, -window.innerHeight, -3000, 3000);
+window.addEventListener('resize', () => {
+  hatCam.right = window.innerWidth; hatCam.bottom = -window.innerHeight; hatCam.updateProjectionMatrix();
+  hatRenderer.setSize(window.innerWidth, window.innerHeight);
+});
+const hats = { loaded: false, loading: null, protos: [] };
+
+function loadHats() {
+  if (hats.loading) return hats.loading;
+  const loader = new GLTFLoader();
+  hats.loading = (async () => {
+    for (const def of HAT_MODELS) {
+      try {
+        const g = await loader.loadAsync(def.url);
+        const obj = g.scene;
+        const box = new THREE.Box3().setFromObject(obj);
+        const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+        obj.position.set(-c.x, -box.min.y, -c.z);   // 底面の中心を原点にする
+        const wrap = new THREE.Group(); wrap.add(obj);
+        wrap.userData.unitScale = 1 / Math.max(size.x, size.z, 1e-6);   // 幅を1にそろえる
+        hats.protos.push({ def, wrap });
+      } catch (e) { reportError(`帽子の読み込み（${def.id}）`, e); }
+    }
+    hats.loaded = true;
+  })();
+  return hats.loading;
+}
+
+// 人の追跡（フレームごとに同じ人を対応づける）
+const tracks = [];
+let nextTrackId = 1, hatCounter = 0;
+function updateTracks(persons, now) {
+  const used = new Set();
+  for (const p of persons) {
+    if (!p.nose) continue;
+    let best = null, bd = 0.15;
+    for (const t of tracks) {
+      if (used.has(t)) continue;
+      const d = Math.hypot(t.p.nose.x - p.nose.x, t.p.nose.y - p.nose.y);
+      if (d < bd) { bd = d; best = t; }
+    }
+    if (!best) { best = { id: nextTrackId++, hatObj: null, hatDef: null, streak: { name: '', n: 0 }, lastToggle: 0, smooth: null }; tracks.push(best); }
+    best.p = p; best.lastSeen = now; used.add(best);
+  }
+  for (let i = tracks.length - 1; i >= 0; i--) {
+    if (now - tracks[i].lastSeen > 1500) { if (tracks[i].hatObj) hatScene.remove(tracks[i].hatObj); tracks.splice(i, 1); }
+  }
+}
+
+// 手首にいちばん近い人を、その手の持ち主とみなす
+function nearestTrackForHand(wrist) {
+  let best = null, bd = 0.25;
+  for (const t of tracks) {
+    if (performance.now() - t.lastSeen > 500) continue;
+    for (const q of [t.p.lw, t.p.rw]) {
+      if (!q) continue;
+      const d = Math.hypot(q.x - wrist.x, q.y - wrist.y);
+      if (d < bd) { bd = d; best = t; }
+    }
+  }
+  return best;
+}
+
+function personGesture(t, name, handPos) {
+  if (name === t.streak.name) t.streak.n++; else t.streak = { name, n: 1 };
+  const now = performance.now();
+  if (t.streak.n !== 2 || now - t.lastToggle < 1200) return;   // 2回続けて同じなら発動
+  if (name === 'Victory') { t.lastToggle = now; putHat(t); }
+  else if (name === 'Closed_Fist' && t.hatObj && !t.removing) { t.lastToggle = now; removeHat(t); }
+  else return;
+  vis.lastGesture = name; vis.lastGestureAt = now; vis.handPos = handPos;
+  showMsg(`${GESTURES[name].emoji} ${GESTURES[name].label}`, 1200);
+  updateHud();
+}
+
+async function putHat(t) {
+  await loadHats();
+  if (!hats.protos.length) return;
+  if (t.hatObj) hatScene.remove(t.hatObj);
+  // すでにかぶっていれば別の帽子に替える。新しい人には順番に違う帽子を
+  const idx = t.hatDef ? (hats.protos.findIndex(h => h.def === t.hatDef) + 1) % hats.protos.length : (hatCounter++) % hats.protos.length;
+  const proto = hats.protos[idx];
+  t.hatDef = proto.def;
+  t.hatObj = proto.wrap.clone(true);
+  t.hatObj.userData.unitScale = proto.wrap.userData.unitScale;
+  t.hatAppear = performance.now() / 1000; t.removing = false;
+  hatScene.add(t.hatObj);
+}
+function clearHats() { for (const t of tracks) { if (t.hatObj) hatScene.remove(t.hatObj); } tracks.length = 0; }
+function removeHat(t) { t.removing = true; t.removeAt = performance.now() / 1000; }
+
+function renderHats() {
+  const vr = videoRect();
+  const now = performance.now() / 1000;
+  if (vr) {
+    const P = (l) => ({ x: vr.x + l.x * vr.w, y: vr.y + l.y * vr.h });
+    for (const t of tracks) {
+      if (!t.hatObj || !t.p || !t.p.lear || !t.p.rear || !t.p.le || !t.p.re) continue;
+      const L = P(t.p.lear), Rr = P(t.p.rear), le = P(t.p.le), re = P(t.p.re), n = P(t.p.nose);
+      const earDist = Math.max(10, Math.hypot(L.x - Rr.x, L.y - Rr.y));
+      // 目を結ぶ線から、頭の傾き（ロール）と「上」の向きを求める
+      let vx = re.x - le.x, vy = re.y - le.y; if (vx < 0) { vx = -vx; vy = -vy; }
+      const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
+      const ux = vy, uy = -vx;   // 画面上で頭の上方向
+      const mid = { x: (L.x + Rr.x) / 2, y: (L.y + Rr.y) / 2 };
+      const def = t.hatDef;
+      const target = {
+        x: mid.x + ux * def.lift * earDist, y: mid.y + uy * def.lift * earDist,
+        w: earDist * def.widthFactor, roll: Math.atan2(vy, vx),
+        yaw: Math.asin(Math.max(-1, Math.min(1, ((n.x - mid.x) * vx + (n.y - mid.y) * vy) / (earDist / 2)))) * 0.8
+      };
+      if (!t.smooth) t.smooth = { ...target };
+      for (const k of Object.keys(target)) t.smooth[k] += (target[k] - t.smooth[k]) * 0.35;
+      const S = t.smooth;
+      let k = easeOutBack(Math.min(1, (now - t.hatAppear) / 0.5));
+      if (t.removing) {
+        k = Math.max(0, 1 - (now - t.removeAt) / 0.3);
+        if (k <= 0) { hatScene.remove(t.hatObj); t.hatObj = null; t.hatDef = null; t.removing = false; continue; }
+      }
+      t.hatObj.position.set(S.x, -S.y, 0);
+      t.hatObj.rotation.set(def.tilt * DEG, S.yaw, -S.roll, 'ZYX');
+      t.hatObj.scale.setScalar(Math.max(0.001, S.w * t.hatObj.userData.unitScale * k));
+    }
+  }
+  hatRenderer.render(hatScene, hatCam);
 }
 
 function detectPeople() {
@@ -625,6 +786,7 @@ function drawPeopleFx() {
   const t = performance.now() / 1000;
   for (const p of vis.persons) {
     if (!p.nose) continue;
+    if (tracks.some(t => t.p === p && t.hatObj)) continue;   // 帽子をかぶっている人には輪を出さない
     const hx = vr.x + p.nose.x * vr.w, hy = vr.y + p.nose.y * vr.h;
     const sw = p.ls && p.rs ? Math.abs(p.ls.x - p.rs.x) * vr.w : 80;
     const size = Math.max(30, sw * 0.6);
@@ -866,7 +1028,7 @@ const PRES_STEPS = [
   { name: 'スタンバイ（カメラ映像のみ）' },
   { name: 'タイトルが現れる' },
   { name: 'オブジェクトが周りに出現' },
-  { name: '人物モード（パー・ピース・グッド）' },
+  { name: '人物モード（チョキで帽子・グーで外す・パー・グッド）' },
   { name: 'フィナーレ' }
 ];
 const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
@@ -987,7 +1149,7 @@ function goStep(i) {
     if (!vis.pose && vis.status !== 'loading') loadVision(true);
     else if (vis.pose) { vis.enabled = true; updatePersonButtons(); }
   } else if (s < 3 && vis.enabled) {
-    vis.enabled = false; vis.persons = []; vis.hasMask = false; updatePersonButtons();
+    vis.enabled = false; vis.persons = []; vis.hasMask = false; clearHats(); updatePersonButtons();
   }
   if (s === 4 && prev !== 4) {
     anim.rainbowUntil = performance.now() + 8000; anim.spinBoostUntil = performance.now() / 1000 + 8;
@@ -1227,7 +1389,7 @@ renderer.setAnimationLoop(() => {
     state.controls.update();
   }
   if (state.mode) { updateLabels(); animateSpots(); }
-  if (state.mode === 'ar' || state.mode === 'present') { detectPeople(); drawPeopleFx(); }
+  if (state.mode === 'ar' || state.mode === 'present') { detectPeople(); drawPeopleFx(); renderHats(); }
   renderer.render(scene, camera);
   frameCount++;
   } catch (e) {
