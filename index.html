@@ -151,6 +151,7 @@ const MP_VERSION = '0.10.35';
 const MP_MODULE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/vision_bundle.mjs`;
 const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/wasm`;
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 80;
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
@@ -466,7 +467,7 @@ window.addEventListener('resize', resizeFx);
 
 const vis = {
   status: 'off',          // off / loading / on / error
-  pose: null, gesture: null,
+  pose: null, gesture: null, face: null,
   enabled: false, occlusion: true,
   tick: 0, lastDetect: 0,
   persons: [], prevPersonCount: 0,
@@ -490,7 +491,7 @@ async function loadVision(enableAfter = true) {
   vis.status = 'loading'; updatePersonButtons(); updateHud();
   if (enableAfter) showMsg('人物モードを準備中です（初回は数秒〜数十秒かかります）', 0);
   try {
-    const { FilesetResolver, PoseLandmarker, GestureRecognizer } = await import(MP_MODULE);
+    const { FilesetResolver, PoseLandmarker, GestureRecognizer, FaceLandmarker } = await import(MP_MODULE);
     const fileset = await FilesetResolver.forVisionTasks(MP_WASM);
     const make = async (delegate) => {
       vis.pose = await PoseLandmarker.createFromOptions(fileset, {
@@ -500,6 +501,11 @@ async function loadVision(enableAfter = true) {
       vis.gesture = await GestureRecognizer.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: GESTURE_MODEL, delegate },
         runningMode: 'VIDEO', numHands: 4
+      });
+      // 顔の認識：近くの人の帽子を正確に合わせるため
+      vis.face = await FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: FACE_MODEL, delegate },
+        runningMode: 'VIDEO', numFaces: 4
       });
     };
     try { await make('GPU'); } catch (e) { console.warn('GPUで準備できないためCPUで実行します', e); await make('CPU'); }
@@ -539,7 +545,7 @@ $('btnOcc').addEventListener('click', () => { vis.occlusion = !vis.occlusion; up
 function runPose(ts) {
   const r = vis.pose.detectForVideo(ui.cam, ts);
   vis.persons = (r.landmarks || []).map(lm => ({
-    nose: lm[0], le: lm[2], re: lm[5], lear: lm[7], rear: lm[8], ls: lm[11], rs: lm[12], lw: lm[15], rw: lm[16]
+    nose: lm[0], le: lm[2], re: lm[5], leo: lm[3], reo: lm[6], lear: lm[7], rear: lm[8], ls: lm[11], rs: lm[12], lw: lm[15], rw: lm[16]
   }));
   updateTracks(vis.persons, performance.now());
   const masks = r.segmentationMasks || [];
@@ -600,8 +606,9 @@ function runGesture(ts) {
 // ===== 帽子（チョキをした人にかぶせる・グーで外す）=====
 const HAT_MODELS = [
   // widthFactor：耳と耳の間隔に対する帽子の幅、lift：耳の位置から帽子の底までの高さ（耳の間隔の何倍か）、tilt：少し上から見せる角度
-  { id: 'mdl_prop_hat_santa_v01', url: 'models/mdl_prop_hat_santa_v01.glb', widthFactor: 1.5, lift: 0.55, tilt: 10 },
-  { id: 'mdl_prop_hat_fisherman_v01', url: 'models/mdl_prop_hat_fisherman_v01.glb', widthFactor: 2.0, lift: 0.6, tilt: 10 }
+  // faceWidth：顔の幅に対する帽子の幅、faceLift：おでこの上端から帽子の底までの高さ（顔の幅の何倍か）…近くの人（顔の認識）用
+  { id: 'mdl_prop_hat_santa_v01', url: 'models/mdl_prop_hat_santa_v01.glb', widthFactor: 1.5, lift: 0.75, faceWidth: 1.3, faceLift: 0.08, tilt: 10 },
+  { id: 'mdl_prop_hat_fisherman_v01', url: 'models/mdl_prop_hat_fisherman_v01.glb', widthFactor: 2.0, lift: 0.8, faceWidth: 1.8, faceLift: 0.12, tilt: 10 }
 ];
 const hatCanvas = $('hats');
 const hatRenderer = new THREE.WebGLRenderer({ canvas: hatCanvas, antialias: true, alpha: true });
@@ -661,6 +668,27 @@ function updateTracks(persons, now) {
   }
 }
 
+// 顔の認識結果を人に対応づける（顔だけ映っている人も追跡する）
+function runFace(ts) {
+  const r = vis.face.detectForVideo(ui.cam, ts);
+  const now = performance.now();
+  for (const f of (r.faceLandmarks || [])) {
+    const face = { nose: f[1], top: f[10], lc: f[234], rc: f[454], le: f[33], re: f[263], chin: f[152] };
+    let best = null, bd = 0.15;
+    for (const t of tracks) {
+      const n = (t.face && now - t.faceAt < 800) ? t.face.nose : t.p && t.p.nose;
+      if (!n) continue;
+      const d = Math.hypot(n.x - face.nose.x, n.y - face.nose.y);
+      if (d < bd) { bd = d; best = t; }
+    }
+    if (!best) {
+      best = { id: nextTrackId++, p: { nose: face.nose }, hatObj: null, hatDef: null, streak: { name: '', n: 0 }, lastToggle: 0, smooth: null };
+      tracks.push(best);
+    }
+    best.face = face; best.faceAt = now; best.lastSeen = now;
+  }
+}
+
 // 手首にいちばん近い人を、その手の持ち主とみなす
 function nearestTrackForHand(wrist) {
   let best = null, bd = 0.25;
@@ -670,6 +698,12 @@ function nearestTrackForHand(wrist) {
       if (!q) continue;
       const d = Math.hypot(q.x - wrist.x, q.y - wrist.y);
       if (d < bd) { bd = d; best = t; }
+    }
+    // 近くで顔しか映っていない人：顔のそばの手ならその人とみなす
+    if (t.face && performance.now() - t.faceAt < 500) {
+      const fw = Math.hypot(t.face.lc.x - t.face.rc.x, t.face.lc.y - t.face.rc.y);
+      const d = Math.hypot(t.face.nose.x - wrist.x, t.face.nose.y - wrist.y);
+      if (d < Math.max(bd, fw * 2.5) && d < bd + fw) { bd = d; best = t; }
     }
   }
   return best;
@@ -709,22 +743,45 @@ function renderHats() {
   if (vr) {
     const P = (l) => ({ x: vr.x + l.x * vr.w, y: vr.y + l.y * vr.h });
     for (const t of tracks) {
-      if (!t.hatObj || !t.p || !t.p.lear || !t.p.rear || !t.p.le || !t.p.re) continue;
-      const L = P(t.p.lear), Rr = P(t.p.rear), le = P(t.p.le), re = P(t.p.re), n = P(t.p.nose);
-      const earDist = Math.max(10, Math.hypot(L.x - Rr.x, L.y - Rr.y));
-      // 目を結ぶ線から、頭の傾き（ロール）と「上」の向きを求める
-      let vx = re.x - le.x, vy = re.y - le.y; if (vx < 0) { vx = -vx; vy = -vy; }
-      const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
-      const ux = vy, uy = -vx;   // 画面上で頭の上方向
-      const mid = { x: (L.x + Rr.x) / 2, y: (L.y + Rr.y) / 2 };
+      if (!t.hatObj) continue;
       const def = t.hatDef;
-      const target = {
-        x: mid.x + ux * def.lift * earDist, y: mid.y + uy * def.lift * earDist,
-        w: earDist * def.widthFactor, roll: Math.atan2(vy, vx),
-        yaw: Math.asin(Math.max(-1, Math.min(1, ((n.x - mid.x) * vx + (n.y - mid.y) * vy) / (earDist / 2)))) * 0.8
-      };
+      let target = null;
+      const useFace = t.face && performance.now() - t.faceAt < 500;
+      if (useFace) {
+        // 近くの人：顔の輪郭（左右のほお）の幅とおでこの上端から決める
+        const f = t.face;
+        const L = P(f.lc), Rr = P(f.rc), le = P(f.le), re = P(f.re), n = P(f.nose), top = P(f.top);
+        const faceW = Math.max(10, Math.hypot(L.x - Rr.x, L.y - Rr.y));
+        let vx = re.x - le.x, vy = re.y - le.y; if (vx < 0) { vx = -vx; vy = -vy; }
+        const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
+        const ux = vy, uy = -vx;
+        const mid = { x: (L.x + Rr.x) / 2, y: (L.y + Rr.y) / 2 };
+        target = {
+          x: top.x + ux * def.faceLift * faceW, y: top.y + uy * def.faceLift * faceW,
+          w: faceW * def.faceWidth, roll: Math.atan2(vy, vx),
+          yaw: Math.asin(Math.max(-1, Math.min(1, ((n.x - mid.x) * vx + (n.y - mid.y) * vy) / (faceW / 2)))) * 0.8
+        };
+      } else if (t.p && t.p.lear && t.p.rear && t.p.le && t.p.re) {
+        // 遠くの人：骨格（耳・目）から推定。横を向いて耳の間隔が縮んでも小さくなりすぎないよう、目の間隔からも見積もる
+        const L = P(t.p.lear), Rr = P(t.p.rear), le = P(t.p.le), re = P(t.p.re), n = P(t.p.nose);
+        const eyeDist = Math.hypot(le.x - re.x, le.y - re.y);
+        const earDist = Math.max(10, Math.hypot(L.x - Rr.x, L.y - Rr.y), eyeDist * 2.3);
+        let vx = re.x - le.x, vy = re.y - le.y; if (vx < 0) { vx = -vx; vy = -vy; }
+        const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
+        const ux = vy, uy = -vx;
+        const mid = { x: (L.x + Rr.x) / 2, y: (L.y + Rr.y) / 2 };
+        target = {
+          x: mid.x + ux * def.lift * earDist, y: mid.y + uy * def.lift * earDist,
+          w: earDist * def.widthFactor, roll: Math.atan2(vy, vx),
+          yaw: Math.asin(Math.max(-1, Math.min(1, ((n.x - mid.x) * vx + (n.y - mid.y) * vy) / (earDist / 2)))) * 0.8
+        };
+      }
+      if (!target) continue;
       if (!t.smooth) t.smooth = { ...target };
-      for (const k of Object.keys(target)) t.smooth[k] += (target[k] - t.smooth[k]) * 0.35;
+      // 近づく・離れるときに素早く追いつくよう、ずれが大きいほど強く寄せる
+      const gap = Math.abs(target.w - t.smooth.w) / Math.max(1, t.smooth.w);
+      const a = Math.min(0.8, 0.35 + gap);
+      for (const k of Object.keys(target)) t.smooth[k] += (target[k] - t.smooth[k]) * a;
       const S = t.smooth;
       let k = easeOutBack(Math.min(1, (now - t.hatAppear) / 0.5));
       if (t.removing) {
@@ -746,7 +803,15 @@ function detectPeople() {
   vis.lastDetect = now;
   vis.tick++;
   try {
-    if (vis.tick % 2 === 0) runPose(now); else runGesture(now);
+    // 帽子をかぶっている人がいるときは顔の認識を多めに回す（顔→骨格→顔→ジェスチャー の順）
+    const hatOn = tracks.some(t => t.hatObj);
+    if (hatOn && vis.face) {
+      const k = vis.tick % 4;
+      if (k === 0 || k === 2) runFace(now); else if (k === 1) runPose(now); else runGesture(now);
+    } else {
+      const k = vis.tick % 3;
+      if (k === 0) runPose(now); else if (k === 1) runGesture(now); else if (vis.face) runFace(now);
+    }
   } catch (e) { reportError('人物の認識', e); }
 }
 
