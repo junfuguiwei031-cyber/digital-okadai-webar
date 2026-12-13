@@ -154,7 +154,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-13-palm1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-13-palm2';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
@@ -645,7 +645,7 @@ function runGesture(ts) {
     const top = r.gestures && r.gestures[i] && r.gestures[i][0];
     const name = top && top.score > 0.6 ? top.categoryName : 'None';
     const palm = updatePalm(lm, name, seenPalms);
-    if (name === 'Open_Palm') return;   // パーは手のひらの水晶だけ
+    if (name === 'Open_Palm') return;   // パーは手のひらの水晶だけ（水晶の出し入れは指の伸び具合で判定）
     // 水晶を出していた手を握ったときは、帽子を外すグーとして扱わない
     if (name === 'Closed_Fist' && palm && performance.now() - palm.lastOpenAt < 1200) return;
     if (GESTURES[name] && GESTURES[name].perPerson) {
@@ -912,26 +912,41 @@ function makePalmObject() {
   return g;
 }
 
-// 手の骨格から、手のひらの中心（画面の座標）と大きさを求めて、手ごとの状態を更新する
+// 手の骨格（21点）から、手全体の中心（画面の座標）・大きさ・開いているかを求めて、手ごとの状態を更新する
+// 「パー」の判定には頼らず、指が伸びているかを立体の位置（奥行きzを含む）で調べるので、掌を上に向けても判定できる
+function handShape(lm) {
+  const vw = ui.cam.videoWidth || 1, vh = ui.cam.videoHeight || 1;
+  const P3 = (i) => ({ x: lm[i].x * vw, y: lm[i].y * vh, z: (lm[i].z || 0) * vw });
+  const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const wrist = P3(0);
+  let extended = 0;
+  for (const [pip, tip] of [[6, 8], [10, 12], [14, 16], [18, 20]]) {   // 人差し指〜小指
+    if (d3(wrist, P3(tip)) > d3(wrist, P3(pip)) * 1.15) extended++;
+  }
+  // 手の大きさ：手首〜中指の付け根と、手のひらの幅（人差し指〜小指の付け根）の大きい方（映像のピクセル）
+  const sizeVideo = Math.max(d3(wrist, P3(9)), d3(P3(5), P3(17)) * 1.25);
+  return { extended, sizeVideo };
+}
+
 function updatePalm(lm, name, seen) {
-  const vr = videoRect(); if (!vr || !lm[0] || !lm[9]) return null;
-  const S = (i) => ({ x: vr.x + lm[i].x * vr.w, y: vr.y + lm[i].y * vr.h });
-  const ids = [0, 5, 9, 13, 17];
+  const vr = videoRect(); if (!vr || !lm[0] || !lm[20]) return null;
+  // 手全体（21点すべて）の中心
   let cx = 0, cy = 0;
-  for (const i of ids) { const q = S(i); cx += q.x; cy += q.y; }
-  cx /= ids.length; cy /= ids.length;
-  const w0 = S(0), m9 = S(9);
-  const size = Math.max(20, Math.hypot(m9.x - w0.x, m9.y - w0.y));   // 手首〜中指の付け根
+  for (let i = 0; i < 21; i++) { cx += vr.x + lm[i].x * vr.w; cy += vr.y + lm[i].y * vr.h; }
+  cx /= 21; cy /= 21;
+  const shape = handShape(lm);
+  const size = Math.max(20, shape.sizeVideo * (vr.w / (ui.cam.videoWidth || vr.w)));   // 画面のピクセルに換算
+  const open = shape.extended >= 4, closed = shape.extended <= 1;
   const now = performance.now();
-  let pm = null, bd = 200;
+  let pm = null, bd = 220;
   for (const p of palms) { if (seen.has(p)) continue; const d = Math.hypot(p.cx - cx, p.cy - cy); if (d < bd) { bd = d; pm = p; } }
   if (!pm) { pm = { obj: null, openStreak: 0, closeStreak: 0, lastOpenAt: 0, smooth: null }; palms.push(pm); }
   seen.add(pm);
   pm.cx = cx; pm.cy = cy; pm.size = size; pm.lastSeen = now;
-  if (name === 'Open_Palm') {
+  if (open) {
     pm.openStreak++; pm.closeStreak = 0; pm.lastOpenAt = now;
     if (pm.openStreak >= 2 && (!pm.obj || pm.removing)) spawnPalm(pm);
-  } else {
+  } else if (closed) {
     pm.closeStreak++; pm.openStreak = 0;
     if (pm.closeStreak >= 2 && pm.obj && !pm.removing) { pm.removing = true; pm.removeAt = now / 1000; }
   }
@@ -962,7 +977,8 @@ function renderPalms() {
   for (const p of palms) {
     if (!p.obj) continue;
     // 手のひらの少し上（画面の上方向）に浮かべる
-    const target = { x: p.cx, y: p.cy - p.size * 1.0, s: p.size * 1.0 };
+    // 手全体の中心から、少しだけ上（画面の上方向）に浮かべる。掌を上に向けたときは掌の上に乗って見える
+    const target = { x: p.cx, y: p.cy - p.size * 0.55, s: p.size * 0.9 };
     if (!p.smooth) p.smooth = { ...target };
     for (const k of Object.keys(target)) p.smooth[k] += (target[k] - p.smooth[k]) * 0.4;
     let k = easeOutBack(Math.min(1, (t - p.appearAt) / 0.45));
