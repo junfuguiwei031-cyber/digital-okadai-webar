@@ -153,7 +153,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
-const DETECT_INTERVAL_MS = 80;
+const DETECT_INTERVAL_MS = 70;
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
@@ -469,7 +469,7 @@ const vis = {
   status: 'off',          // off / loading / on / error
   pose: null, gesture: null, face: null,
   enabled: false, occlusion: true,
-  tick: 0, lastDetect: 0,
+  tick: 0, lastDetect: 0, lastHandsAt: 0,
   persons: [], prevPersonCount: 0,
   maskCanvas: document.createElement('canvas'), maskImage: null, hasMask: false,
   streak: { name: '', n: 0 }, lastFire: 0,
@@ -513,7 +513,7 @@ async function loadVision(enableAfter = true) {
     loadHats();   // 帽子のモデルも準備しておく
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
     vis.enabled = enableAfter || (state.mode === 'present' && pres.step >= 3 && !PARAM_AUDIENCE);
-    if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子をかぶり、グー✊で外れます。パー👋・グッド👍も試してください', 4000);
+    if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子、グー✊で外す。人差し指でぐるぐる円を描くと魔法が出ます', 4000);
   } catch (e) {
     vis.status = 'error';
     reportError('人物モード', e);
@@ -635,6 +635,8 @@ function headFromMask(a, w, h, lm) {
 function runGesture(ts) {
   const r = vis.gesture.recognizeForVideo(ui.cam, ts);
   const hands = r.landmarks || [];
+  if (hands.length) vis.lastHandsAt = performance.now();
+  trackFingertips(hands, performance.now());
   let global = null;   // 人を特定しないジェスチャー（パー・グッド）
   hands.forEach((lm, i) => {
     const top = r.gestures && r.gestures[i] && r.gestures[i][0];
@@ -880,6 +882,126 @@ function renderHats() {
   hatRenderer.render(hatScene, hatCam);
 }
 
+// ===== 魔法（指先をぐるぐる回すと発動）=====
+const MAGIC_TURNS = 1.2;          // 何周回したら発動するか
+const magic = { hands: [], effects: [], sparks: [], lastT: 0 };
+
+// 人差し指の先（手の骨格の8番）の軌跡を手ごとに記録する
+function trackFingertips(handsLm, now) {
+  const vr = videoRect(); if (!vr) return;
+  for (const lm of handsLm) {
+    const tip = lm[8]; if (!tip) continue;
+    const x = vr.x + tip.x * vr.w, y = vr.y + tip.y * vr.h;
+    let best = null, bd = 160;
+    for (const hd of magic.hands) { const d = Math.hypot(hd.x - x, hd.y - y); if (d < bd) { bd = d; best = hd; } }
+    if (!best) { best = { trail: [], cooldownUntil: 0, progress: 0 }; magic.hands.push(best); }
+    best.x = x; best.y = y; best.lastSeen = now;
+    best.trail.push({ x, y, t: now });
+    while (best.trail.length && now - best.trail[0].t > 1600) best.trail.shift();
+    detectCircle(best, now);
+  }
+  for (let i = magic.hands.length - 1; i >= 0; i--) if (now - magic.hands[i].lastSeen > 600) magic.hands.splice(i, 1);
+}
+
+// 軌跡の中心から見た角度の変化を足し合わせ、何周したかを数える
+function detectCircle(hd, now) {
+  const tr = hd.trail;
+  hd.progress = 0;
+  if (now < hd.cooldownUntil || tr.length < 6) return;
+  let cx = 0, cy = 0;
+  for (const p of tr) { cx += p.x; cy += p.y; }
+  cx /= tr.length; cy /= tr.length;
+  const rs = tr.map(p => Math.hypot(p.x - cx, p.y - cy));
+  const meanR = rs.reduce((a, b) => a + b, 0) / rs.length;
+  if (meanR < 15 || meanR > 450) return;
+  const sd = Math.sqrt(rs.reduce((a, r) => a + (r - meanR) ** 2, 0) / rs.length) / meanR;
+  if (sd > 0.55) return;   // 半径がばらばら＝円を描いていない
+  let sum = 0;
+  for (let i = 1; i < tr.length; i++) {
+    let d = Math.atan2(tr[i].y - cy, tr[i].x - cx) - Math.atan2(tr[i - 1].y - cy, tr[i - 1].x - cx);
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    sum += d;
+  }
+  hd.progress = Math.min(1, Math.abs(sum) / (2 * Math.PI * MAGIC_TURNS));
+  hd.cx = cx; hd.cy = cy; hd.r = meanR;
+  if (hd.progress >= 1) {
+    castMagic(cx, cy, meanR, sum > 0 ? 'cw' : 'ccw');   // 画面は下向きがyのプラスなので、sum>0が時計回り
+    hd.trail = []; hd.progress = 0; hd.cooldownUntil = now + 1500;
+  }
+}
+
+function castMagic(x, y, r, dir) {
+  const now = performance.now();
+  const gold = dir === 'cw';
+  magic.effects.push({ x, y, r: Math.max(r, 50), gold, start: now });
+  for (let i = 0; i < 90; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 420;
+    magic.sparks.push({
+      x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 100, life: 1 + Math.random() * 0.8, max: 1.8,
+      size: 4 + Math.random() * 8, hue: gold ? 40 + Math.random() * 20 : 200 + Math.random() * 80, rot: Math.random() * 6
+    });
+  }
+  bounceAll();
+  if (!gold) anim.rainbowUntil = performance.now() + 3000;
+  showMsg(gold ? '✨ 星の魔法（時計回り）' : '🔮 光の魔法（反時計回り）', 1500);
+}
+
+function drawMagic(ctx) {
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - (magic.lastT || now)) / 1000); magic.lastT = now;
+  ctx.save();
+  // 指先の光の軌跡と、何周回ったかの目安の輪
+  for (const hd of magic.hands) {
+    const recent = hd.trail.filter(p => now - p.t < 500);
+    for (let i = 0; i < recent.length; i++) {
+      const p = recent[i], k = 1 - (now - p.t) / 500;
+      ctx.globalAlpha = k * 0.9;
+      ctx.fillStyle = '#fde68a'; ctx.shadowColor = '#facc15'; ctx.shadowBlur = 12;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 3 + k * 5, 0, Math.PI * 2); ctx.fill();
+    }
+    if (hd.progress > 0.25 && hd.cx != null) {
+      ctx.globalAlpha = 0.85; ctx.lineWidth = 5; ctx.strokeStyle = '#c4b5fd'; ctx.shadowColor = '#a78bfa'; ctx.shadowBlur = 15;
+      ctx.beginPath(); ctx.arc(hd.cx, hd.cy, hd.r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hd.progress); ctx.stroke();
+    }
+  }
+  // 魔法陣
+  for (let i = magic.effects.length - 1; i >= 0; i--) {
+    const e = magic.effects[i], t = (now - e.start) / 1600;
+    if (t >= 1) { magic.effects.splice(i, 1); continue; }
+    const R = e.r * (1 + t * 1.8), rot = t * 3 * (e.gold ? 1 : -1);
+    const col = e.gold ? '#facc15' : '#60a5fa';
+    ctx.globalAlpha = 1 - t; ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 25; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(e.x, e.y, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(e.x, e.y, R * 0.8, 0, Math.PI * 2); ctx.stroke();
+    for (let k = 0; k < 2; k++) {   // 六芒星
+      ctx.beginPath();
+      for (let j = 0; j <= 3; j++) {
+        const a = rot + k * Math.PI / 3 + j * (Math.PI * 2 / 3);
+        const px = e.x + Math.cos(a) * R * 0.8, py = e.y + Math.sin(a) * R * 0.8;
+        if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    for (let j = 0; j < 12; j++) {   // 外周の目盛り
+      const a = -rot + j * Math.PI / 6;
+      ctx.beginPath(); ctx.moveTo(e.x + Math.cos(a) * R * 0.85, e.y + Math.sin(a) * R * 0.85);
+      ctx.lineTo(e.x + Math.cos(a) * R * 0.97, e.y + Math.sin(a) * R * 0.97); ctx.stroke();
+    }
+  }
+  // 飛び散る星・光
+  for (let i = magic.sparks.length - 1; i >= 0; i--) {
+    const sp = magic.sparks[i];
+    sp.life -= dt; if (sp.life <= 0) { magic.sparks.splice(i, 1); continue; }
+    sp.vy += 260 * dt; sp.vx *= 0.98; sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.rot += dt * 4;
+    ctx.globalAlpha = Math.min(1, sp.life / 0.6);
+    ctx.fillStyle = `hsl(${sp.hue}, 95%, 65%)`; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10;
+    drawStar(ctx, sp.x, sp.y, sp.size, sp.rot);
+  }
+  ctx.restore();
+}
+
 function detectPeople() {
   if (!vis.enabled || !vis.pose || ui.cam.readyState < 2) return;
   const now = performance.now();
@@ -887,15 +1009,18 @@ function detectPeople() {
   vis.lastDetect = now;
   vis.tick++;
   try {
-    // 帽子をかぶっている人がいるときは、頭の輪郭を測る骨格の認識を多めに回す（骨格→顔→骨格→ジェスチャー の順）
+    // 何を優先して認識するかを状況で切り替える（g：手・ジェスチャー、p：骨格とシルエット、f：顔）
+    //   手が映っている間は、指先の動き（魔法）を追うため手の認識を多めにする
+    //   帽子をかぶっている人がいる間は、頭の輪郭を測る骨格と、顔の認識も回す
     const hatOn = tracks.some(t => t.hatObj);
-    if (hatOn && vis.face) {
-      const k = vis.tick % 4;
-      if (k === 0 || k === 2) runPose(now); else if (k === 1) runFace(now); else runGesture(now);
-    } else {
-      const k = vis.tick % 3;
-      if (k === 0) runPose(now); else if (k === 1) runGesture(now); else if (vis.face) runFace(now);
-    }
+    const handsActive = now - vis.lastHandsAt < 800;
+    let seq;
+    if (handsActive && hatOn) seq = ['g', 'p', 'g', vis.face ? 'f' : 'p'];
+    else if (handsActive) seq = ['g', 'p', 'g'];
+    else if (hatOn) seq = ['p', vis.face ? 'f' : 'p', 'p', 'g'];
+    else seq = ['p', 'g'];
+    const job = seq[vis.tick % seq.length];
+    if (job === 'g') runGesture(now); else if (job === 'p') runPose(now); else runFace(now);
   } catch (e) { reportError('人物の認識', e); }
 }
 
@@ -962,6 +1087,7 @@ function drawPeopleFx() {
     fxCtx.fillText(g.emoji, vr.x + vis.handPos.x * vr.w, vr.y + vis.handPos.y * vr.h - k * 60);
     fxCtx.restore();
   }
+  drawMagic(fxCtx);
 }
 
 // ===== 端末の向き（AR）=====
@@ -1177,7 +1303,7 @@ const PRES_STEPS = [
   { name: 'スタンバイ（カメラ映像のみ）' },
   { name: 'タイトルが現れる' },
   { name: 'オブジェクトが周りに出現' },
-  { name: '人物モード（チョキで帽子・グーで外す・パー・グッド）' },
+  { name: '人物モード（チョキで帽子・グーで外す・指ぐるぐるで魔法）' },
   { name: 'フィナーレ' }
 ];
 const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
