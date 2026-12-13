@@ -557,8 +557,14 @@ function runPose(ts) {
     }
     const out = vis.maskImage.data;
     out.fill(0);
-    for (const m of masks) {
+    for (let mi = 0; mi < masks.length; mi++) {
+      const m = masks[mi];
       const a = m.getAsFloat32Array();
+      // その人のシルエットから頭の輪郭（てっぺん・幅・中心）を測る
+      if (vis.persons[mi] && r.landmarks && r.landmarks[mi]) {
+        vis.persons[mi].head = headFromMask(a, w, h, r.landmarks[mi]);
+        vis.persons[mi].headAt = performance.now();
+      }
       for (let i = 0, j = 3; i < a.length; i++, j += 4) {
         const v = a[i] * 255;
         if (v > out[j]) out[j] = v;
@@ -573,6 +579,57 @@ function runPose(ts) {
   // 人が新しく映ったら、地点がジャンプして反応する
   if (vis.persons.length > vis.prevPersonCount) bounceAll();
   vis.prevPersonCount = vis.persons.length;
+}
+
+// シルエット（a：0〜1の配列、w×h）から頭の輪郭を測る。結果は映像全体を1とした割合
+// ①おでこの高さで頭の左右の端を測る ②そこから上へ、つながっている部分だけをたどってっぺんを探す
+//   （頭から離れたところに上げた手は、つながっていないので無視される）
+function headFromMask(a, w, h, lm) {
+  const nose = lm[0], lear = lm[7], rear = lm[8], le = lm[2], re = lm[5];
+  if (!nose || !lear || !rear || !le || !re) return null;
+  const IN = 0.5;
+  const earMidX = (lear.x + rear.x) / 2 * w;
+  // 頭の幅のおおよその見積もり（探す範囲を決めるため）。横向きでは鼻と耳の距離が手がかりになる
+  const est = Math.max(
+    Math.abs(lear.x - rear.x) * w,
+    Math.hypot((le.x - re.x) * w, (le.y - re.y) * h) * 2.3,
+    Math.abs(nose.x * w - earMidX) * 2.2,
+    12);
+  const eyeY = (le.y + re.y) / 2 * h;
+  const yF = Math.min(h - 1, Math.max(0, Math.round(eyeY - est * 0.25)));   // おでこ・こめかみの高さ
+  const lim = est * 1.6;
+  // ある行で、x付近のシルエットのかたまり（左右の端）を返す
+  const runAt = (y, x, reach) => {
+    const row = y * w;
+    let s0 = Math.round(x);
+    if (s0 < 0 || s0 >= w) return null;
+    if (!(a[row + s0] > IN)) {
+      let found = -1;
+      for (let d = 1; d <= reach; d++) {
+        if (s0 - d >= 0 && a[row + s0 - d] > IN) { found = s0 - d; break; }
+        if (s0 + d < w && a[row + s0 + d] > IN) { found = s0 + d; break; }
+      }
+      if (found < 0) return null;
+      s0 = found;
+    }
+    let l = s0, r = s0;
+    while (l - 1 >= 0 && s0 - (l - 1) < lim && a[row + l - 1] > IN) l--;
+    while (r + 1 < w && (r + 1) - s0 < lim && a[row + r + 1] > IN) r++;
+    return { l, r };
+  };
+  const base = runAt(yF, earMidX, est);
+  if (!base) return null;
+  const width = base.r - base.l;
+  if (width < est * 0.4) return null;
+  const cxHead = (base.l + base.r) / 2;
+  // 上へたどる
+  let top = yF, cx = cxHead, half = width / 2;
+  for (let y = yF - 1; y >= 0; y--) {
+    const run = runAt(y, cx, Math.max(2, half * 0.5));
+    if (!run) break;
+    top = y; cx = (run.l + run.r) / 2; half = (run.r - run.l) / 2;
+  }
+  return { top: top / h, cx: cxHead / w, width: width / w };
 }
 
 function runGesture(ts) {
@@ -608,8 +665,9 @@ const HAT_MODELS = [
   // widthFactor：耳と耳の間隔に対する帽子の幅、lift：耳の位置から帽子の底までの高さ（耳の間隔の何倍か）、tilt：少し上から見せる角度
   // faceWidth：顔の幅に対する帽子の幅、faceLift：おでこの上端から帽子の底までの高さ（顔の幅の何倍か）…近くの人（顔の認識）用
   // faceBack：帽子の中心を顔の向きに対して後ろへずらす量（帽子の幅の何倍か）。おでこの表面ではなく頭の中心にかぶせるため
-  { id: 'mdl_prop_hat_santa_v01', url: 'models/mdl_prop_hat_santa_v01.glb', widthFactor: 1.7, lift: 0.75, faceWidth: 1.5, faceLift: 0.12, faceBack: 0.42, tilt: 10 },
-  { id: 'mdl_prop_hat_fisherman_v01', url: 'models/mdl_prop_hat_fisherman_v01.glb', widthFactor: 2.25, lift: 0.8, faceWidth: 2.05, faceLift: 0.15, faceBack: 0.32, tilt: 10 }
+  // silWidth：頭の輪郭の幅に対する帽子の幅、silLift：頭のてっぺんから帽子の底までの下げ幅（頭の幅の何倍か）…頭の輪郭（シルエット）用。最優先で使う
+  { id: 'mdl_prop_hat_santa_v01', url: 'models/mdl_prop_hat_santa_v01.glb', silWidth: 1.2, silLift: 0.45, widthFactor: 1.7, lift: 0.75, faceWidth: 1.5, faceLift: 0.12, faceBack: 0.42, tilt: 10 },
+  { id: 'mdl_prop_hat_fisherman_v01', url: 'models/mdl_prop_hat_fisherman_v01.glb', silWidth: 1.7, silLift: 0.35, widthFactor: 2.25, lift: 0.8, faceWidth: 2.05, faceLift: 0.15, faceBack: 0.32, tilt: 10 }
 ];
 const hatCanvas = $('hats');
 const hatRenderer = new THREE.WebGLRenderer({ canvas: hatCanvas, antialias: true, alpha: true });
@@ -751,7 +809,28 @@ function renderHats() {
       const def = t.hatDef;
       let target = null;
       const useFace = t.face && performance.now() - t.faceAt < 500;
-      if (useFace) {
+      const head = t.p && t.p.head && performance.now() - (t.p.headAt || 0) < 700 ? t.p.head : null;
+      if (head) {
+        // 頭の輪郭（シルエット）から位置と大きさを決める。傾きと向きは顔（なければ骨格の目）から
+        let vx = 1, vy = 0, yaw = 0;
+        const src = useFace ? { le: t.face.le, re: t.face.re, n: t.face.nose, a: t.face.lc, b: t.face.rc }
+          : (t.p.le && t.p.re ? { le: t.p.le, re: t.p.re, n: t.p.nose, a: t.p.lear, b: t.p.rear } : null);
+        if (src) {
+          const le = P(src.le), re = P(src.re), n = P(src.n), A = P(src.a), B = P(src.b);
+          vx = re.x - le.x; vy = re.y - le.y; if (vx < 0) { vx = -vx; vy = -vy; }
+          const vl = Math.hypot(vx, vy) || 1; vx /= vl; vy /= vl;
+          const half = Math.max(5, Math.hypot(A.x - B.x, A.y - B.y) / 2);
+          const mid = { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 };
+          yaw = Math.asin(Math.max(-1, Math.min(1, ((n.x - mid.x) * vx + (n.y - mid.y) * vy) / half))) * 0.8;
+        }
+        const ux = vy, uy = -vx;
+        const crown = P({ x: head.cx, y: head.top });
+        const headW = Math.max(10, head.width * vr.w);
+        target = {
+          x: crown.x - ux * def.silLift * headW, y: crown.y - uy * def.silLift * headW,
+          w: headW * def.silWidth, roll: Math.atan2(vy, vx), back: 0, yaw
+        };
+      } else if (useFace) {
         // 近くの人：顔の輪郭（左右のほお）の幅とおでこの上端から決める
         const f = t.face;
         const L = P(f.lc), Rr = P(f.rc), le = P(f.le), re = P(f.re), n = P(f.nose), top = P(f.top);
@@ -808,11 +887,11 @@ function detectPeople() {
   vis.lastDetect = now;
   vis.tick++;
   try {
-    // 帽子をかぶっている人がいるときは顔の認識を多めに回す（顔→骨格→顔→ジェスチャー の順）
+    // 帽子をかぶっている人がいるときは、頭の輪郭を測る骨格の認識を多めに回す（骨格→顔→骨格→ジェスチャー の順）
     const hatOn = tracks.some(t => t.hatObj);
     if (hatOn && vis.face) {
       const k = vis.tick % 4;
-      if (k === 0 || k === 2) runFace(now); else if (k === 1) runPose(now); else runGesture(now);
+      if (k === 0 || k === 2) runPose(now); else if (k === 1) runFace(now); else runGesture(now);
     } else {
       const k = vis.tick % 3;
       if (k === 0) runPose(now); else if (k === 1) runGesture(now); else if (vis.face) runFace(now);
