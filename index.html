@@ -154,7 +154,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-13-magic2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-13-palm1';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
@@ -477,7 +477,8 @@ const vis = {
   lastGesture: '', lastGestureAt: 0, handPos: null
 };
 const GESTURES = {
-  Open_Palm: { emoji: '👋', label: 'パー：みんなジャンプ！', run: () => bounceAll() },
+  // パーは「その手のひらに水晶を出す」（下の手のひらの処理で扱う）
+  Open_Palm: { emoji: '✋', label: 'パー：手のひらに水晶', perHand: true },
   // チョキ・グーは「した人」に帽子をかぶせる／外す（下の帽子の処理で扱う）
   Victory: { emoji: '✌️', label: 'チョキ：帽子をかぶせる', perPerson: true },
   Closed_Fist: { emoji: '✊', label: 'グー：帽子を外す', perPerson: true },
@@ -514,7 +515,7 @@ async function loadVision(enableAfter = true) {
     loadHats();   // 帽子のモデルも準備しておく
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
     vis.enabled = enableAfter || (state.mode === 'present' && pres.step >= 3 && !PARAM_AUDIENCE);
-    if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子、グー✊で外す。人差し指でぐるぐる円を描くと魔法が出ます', 4000);
+    if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子、グー✊で外す、パー✋で手のひらに水晶。人差し指でぐるぐる円を描くと魔法', 4000);
   } catch (e) {
     vis.status = 'error';
     reportError('人物モード', e);
@@ -538,7 +539,7 @@ $('btnPerson').addEventListener('click', () => {
   if (!state.stream) { showMsg('カメラが使えないため、人物モードは使えません'); return; }
   if (!vis.pose) { loadVision(); return; }
   vis.enabled = !vis.enabled;
-  if (!vis.enabled) { vis.persons = []; vis.hasMask = false; fxCtx.clearRect(0, 0, fx.width, fx.height); clearHats(); }
+  if (!vis.enabled) { vis.persons = []; vis.hasMask = false; fxCtx.clearRect(0, 0, fx.width, fx.height); clearHats(); clearPalms(); }
   updatePersonButtons(); updateHud();
 });
 $('btnOcc').addEventListener('click', () => { vis.occlusion = !vis.occlusion; updatePersonButtons(); });
@@ -639,9 +640,14 @@ function runGesture(ts) {
   if (hands.length) vis.lastHandsAt = performance.now();
   trackFingertips(hands, performance.now());
   let global = null;   // 人を特定しないジェスチャー（パー・グッド）
+  const seenPalms = new Set();
   hands.forEach((lm, i) => {
     const top = r.gestures && r.gestures[i] && r.gestures[i][0];
     const name = top && top.score > 0.6 ? top.categoryName : 'None';
+    const palm = updatePalm(lm, name, seenPalms);
+    if (name === 'Open_Palm') return;   // パーは手のひらの水晶だけ
+    // 水晶を出していた手を握ったときは、帽子を外すグーとして扱わない
+    if (name === 'Closed_Fist' && palm && performance.now() - palm.lastOpenAt < 1200) return;
     if (GESTURES[name] && GESTURES[name].perPerson) {
       const t = nearestTrackForHand(lm[0]);
       if (t) personGesture(t, name, lm[9]);
@@ -649,6 +655,7 @@ function runGesture(ts) {
       global = { name, pos: lm[9] };
     }
   });
+  forgetPalms(seenPalms);
   vis.handPos = global ? global.pos : null;
   const name = global ? global.name : 'None';
   if (name === vis.streak.name) vis.streak.n++; else vis.streak = { name, n: 1 };
@@ -880,7 +887,112 @@ function renderHats() {
       t.hatShift.position.z = -S.back / t.hatObj.userData.unitScale;   // 顔の向きに対して後ろ（-Z）へ
     }
   }
+  renderPalms();
   hatRenderer.render(hatScene, hatCam);
+}
+
+// ===== 手のひらの水晶（パーで出る・手を閉じると消える）=====
+const palms = [];   // 手ごとの状態
+function makePalmObject() {
+  // 大きさ1の水晶＋周りを回る輪（あとでGLBモデルに差し替えられる）
+  const g = new THREE.Group();
+  const crystal = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.42),
+    new THREE.MeshStandardMaterial({ color: 0x8b5cf6, emissive: 0x6d28d9, emissiveIntensity: 0.9, metalness: 0.2, roughness: 0.15, flatShading: true, transparent: true, opacity: 0.92 })
+  );
+  crystal.scale.set(1, 1.5, 1);
+  g.add(crystal);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.55, 0.035, 8, 48),
+    new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 1.0 })
+  );
+  ring.rotation.x = Math.PI / 2.4;
+  g.add(ring);
+  g.userData = { crystal, ring };
+  return g;
+}
+
+// 手の骨格から、手のひらの中心（画面の座標）と大きさを求めて、手ごとの状態を更新する
+function updatePalm(lm, name, seen) {
+  const vr = videoRect(); if (!vr || !lm[0] || !lm[9]) return null;
+  const S = (i) => ({ x: vr.x + lm[i].x * vr.w, y: vr.y + lm[i].y * vr.h });
+  const ids = [0, 5, 9, 13, 17];
+  let cx = 0, cy = 0;
+  for (const i of ids) { const q = S(i); cx += q.x; cy += q.y; }
+  cx /= ids.length; cy /= ids.length;
+  const w0 = S(0), m9 = S(9);
+  const size = Math.max(20, Math.hypot(m9.x - w0.x, m9.y - w0.y));   // 手首〜中指の付け根
+  const now = performance.now();
+  let pm = null, bd = 200;
+  for (const p of palms) { if (seen.has(p)) continue; const d = Math.hypot(p.cx - cx, p.cy - cy); if (d < bd) { bd = d; pm = p; } }
+  if (!pm) { pm = { obj: null, openStreak: 0, closeStreak: 0, lastOpenAt: 0, smooth: null }; palms.push(pm); }
+  seen.add(pm);
+  pm.cx = cx; pm.cy = cy; pm.size = size; pm.lastSeen = now;
+  if (name === 'Open_Palm') {
+    pm.openStreak++; pm.closeStreak = 0; pm.lastOpenAt = now;
+    if (pm.openStreak >= 2 && (!pm.obj || pm.removing)) spawnPalm(pm);
+  } else {
+    pm.closeStreak++; pm.openStreak = 0;
+    if (pm.closeStreak >= 2 && pm.obj && !pm.removing) { pm.removing = true; pm.removeAt = now / 1000; }
+  }
+  return pm;
+}
+function spawnPalm(pm) {
+  if (pm.obj) hatScene.remove(pm.obj);
+  pm.obj = makePalmObject();
+  pm.appearAt = performance.now() / 1000; pm.removing = false; pm.smooth = null;
+  hatScene.add(pm.obj);
+  vis.lastGesture = 'Open_Palm'; vis.lastGestureAt = performance.now();
+  updateHud();
+}
+// 見えなくなった手は、少し待ってから水晶を消す
+function forgetPalms(seen) {
+  const now = performance.now();
+  for (let i = palms.length - 1; i >= 0; i--) {
+    const p = palms[i];
+    if (seen.has(p)) continue;
+    if (now - p.lastSeen > 500 && p.obj && !p.removing) { p.removing = true; p.removeAt = now / 1000; }
+    if (now - p.lastSeen > 3000) { if (p.obj) hatScene.remove(p.obj); palms.splice(i, 1); }
+  }
+}
+function clearPalms() { for (const p of palms) if (p.obj) hatScene.remove(p.obj); palms.length = 0; }
+
+function renderPalms() {
+  const t = performance.now() / 1000;
+  for (const p of palms) {
+    if (!p.obj) continue;
+    // 手のひらの少し上（画面の上方向）に浮かべる
+    const target = { x: p.cx, y: p.cy - p.size * 1.0, s: p.size * 1.0 };
+    if (!p.smooth) p.smooth = { ...target };
+    for (const k of Object.keys(target)) p.smooth[k] += (target[k] - p.smooth[k]) * 0.4;
+    let k = easeOutBack(Math.min(1, (t - p.appearAt) / 0.45));
+    if (p.removing) {
+      k = Math.max(0, 1 - (t - p.removeAt) / 0.3);
+      if (k <= 0) { hatScene.remove(p.obj); p.obj = null; p.removing = false; continue; }
+    }
+    const bob = Math.sin(t * 3) * p.smooth.s * 0.08;
+    p.obj.position.set(p.smooth.x, -(p.smooth.y + bob), 200);
+    p.obj.scale.setScalar(Math.max(0.001, p.smooth.s * k));
+    p.obj.userData.crystal.rotation.y = t * 2.2;
+    p.obj.userData.ring.rotation.z = t * 1.5;
+  }
+}
+
+// 水晶のまわりのきらめき（2D）
+function drawPalmSparkles(ctx) {
+  const t = performance.now() / 1000;
+  ctx.save();
+  for (const p of palms) {
+    if (!p.obj || p.removing || !p.smooth) continue;
+    const cx = p.smooth.x, cy = p.smooth.y, R = p.smooth.s * 0.75;
+    for (let i = 0; i < 6; i++) {
+      const a = t * 2 + i * Math.PI / 3;
+      ctx.globalAlpha = 0.6 + 0.4 * Math.sin(t * 5 + i);
+      ctx.fillStyle = i % 2 ? '#c4b5fd' : '#fde68a'; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10;
+      drawStar(ctx, cx + Math.cos(a) * R, cy + Math.sin(a) * R * 0.45, Math.max(3, p.smooth.s * 0.08), t * 3 + i);
+    }
+  }
+  ctx.restore();
 }
 
 // ===== 魔法（指先をぐるぐる回すと発動）=====
@@ -1092,6 +1204,7 @@ function drawPeopleFx() {
     fxCtx.fillText(g.emoji, vr.x + vis.handPos.x * vr.w, vr.y + vis.handPos.y * vr.h - k * 60);
     fxCtx.restore();
   }
+  drawPalmSparkles(fxCtx);
   drawMagic(fxCtx);
 }
 
@@ -1308,7 +1421,7 @@ const PRES_STEPS = [
   { name: 'スタンバイ（カメラ映像のみ）' },
   { name: 'タイトルが現れる' },
   { name: 'オブジェクトが周りに出現' },
-  { name: '人物モード（チョキで帽子・グーで外す・指ぐるぐるで魔法）' },
+  { name: '人物モード（チョキで帽子・グーで外す・パーで水晶・指ぐるぐるで魔法）' },
   { name: 'フィナーレ' }
 ];
 const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
@@ -1429,7 +1542,7 @@ function goStep(i) {
     if (!vis.pose && vis.status !== 'loading') loadVision(true);
     else if (vis.pose) { vis.enabled = true; updatePersonButtons(); }
   } else if (s < 3 && vis.enabled) {
-    vis.enabled = false; vis.persons = []; vis.hasMask = false; clearHats(); updatePersonButtons();
+    vis.enabled = false; vis.persons = []; vis.hasMask = false; clearHats(); clearPalms(); updatePersonButtons();
   }
   if (s === 4 && prev !== 4) {
     anim.rainbowUntil = performance.now() + 8000; anim.spinBoostUntil = performance.now() / 1000 + 8;
