@@ -6,40 +6,40 @@
       "id": "TEST-1",
       "name": "テスト地点A（原点）",
       "area": "津島北",
-      "lat": 34.6870000,
-      "lng": 133.9220000,
+      "lat": 34.687,
+      "lng": 133.922,
       "anchorType": "Terrain",
       "altitudeOffset": 0.0,
       "heading": 0.0,
       "scale": 1.0,
       "modelId": "mdl_marker_cube_v01",
-      "label": "原点。ここを基準に他の地点が並ぶ"
+      "label": "ここが原点です。タップすると案内文が出ます"
     },
     {
       "id": "TEST-2",
       "name": "テスト地点B（北へ50m）",
       "area": "津島北",
       "lat": 34.6874492,
-      "lng": 133.9220000,
+      "lng": 133.922,
       "anchorType": "Terrain",
       "altitudeOffset": 0.0,
       "heading": 0.0,
       "scale": 1.0,
       "modelId": "mdl_marker_cube_v01",
-      "label": "原点の真北50m"
+      "label": "原点の真北50mの地点です"
     },
     {
       "id": "TEST-3",
       "name": "テスト地点C（東へ100m）",
       "area": "津島北",
-      "lat": 34.6870000,
+      "lat": 34.687,
       "lng": 133.9230925,
       "anchorType": "Terrain",
       "altitudeOffset": 0.0,
       "heading": 0.0,
       "scale": 1.0,
       "modelId": "mdl_marker_cube_v01",
-      "label": "原点の真東100m"
+      "label": "原点の真東100mの地点です"
     },
     {
       "id": "TEST-4",
@@ -52,20 +52,20 @@
       "heading": 90.0,
       "scale": 1.0,
       "modelId": "mdl_missing_test_v01",
-      "label": "南へ30m・西へ30m。東向き。モデルIDが未登録なので赤い代用立方体と警告が出れば正常"
+      "label": "モデルIDが未登録なので赤い立方体になっています"
     },
     {
       "id": "TEST-5",
       "name": "テスト地点E（北へ20m・高さ5m・2倍）",
       "area": "津島北",
       "lat": 34.6871797,
-      "lng": 133.9220000,
+      "lng": 133.922,
       "anchorType": "Rooftop",
       "altitudeOffset": 5.0,
       "heading": 45.0,
       "scale": 2.0,
       "modelId": "mdl_marker_cube_v01",
-      "label": "高さ・向き・大きさの確認用"
+      "label": "高さ5mに浮いている、2倍の大きさの地点です"
     }
   ]
 }

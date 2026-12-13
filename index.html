@@ -42,6 +42,12 @@
   .btn:disabled { opacity: 0.4; }
   #lineBanner { display: none; background: #06c755; color: #fff; border-radius: 10px; padding: 10px; margin: 10px 0; font-size: 13px; }
   #lineBanner a { color: #fff; font-weight: 700; }
+  #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+  #info { position: fixed; left: 8px; right: 8px; bottom: 80px; z-index: 7; display: none; font-size: 14px; line-height: 1.6; }
+  #info h3 { margin: 0 0 4px; font-size: 17px; }
+  #info .meta { color: #94a3b8; font-size: 12px; }
+  #info .close { position: absolute; right: 8px; top: 6px; background: none; border: 0; color: #fff; font-size: 22px; }
+  .btn.on { background: #16a34a; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
 </style>
 <script type="importmap">
@@ -54,6 +60,7 @@
 <body>
 <video id="cam" playsinline muted autoplay></video>
 <canvas id="view"></canvas>
+<canvas id="fx"></canvas>
 
 <div id="start">
   <div class="card panel">
@@ -63,7 +70,7 @@
     <p id="secureWarn" class="warn" style="display:none">このページは https で開かれていないため、カメラ・GPSが使えません。スマホで試すときは https のURLで開いてください。</p>
     <button class="btn" id="btnAR">スマホでARを始める</button>
     <button class="btn sub" id="btnPC">PCで地点を見る（センサー不要）</button>
-    <p style="font-size:12px">ARを始める前に、カメラ・位置情報などの使用許可をお願いする画面が出ます。データはこの端末の中だけで使われ、どこにも送信されません。</p>
+    <p style="font-size:12px">ARを始める前に、カメラ・位置情報などの使用許可をお願いする画面が出ます。データはこの端末の中だけで使われ、どこにも送信されません。「人物モード」の人やジェスチャーの認識も、この端末の中だけで行います。</p>
   </div>
 </div>
 
@@ -90,12 +97,15 @@
 <div id="err" class="panel" style="position:fixed;left:8px;right:8px;bottom:120px;z-index:9;display:none;font-size:12px;color:#fca5a5;white-space:pre-wrap;max-height:30vh;overflow:auto"></div>
 
 <div id="list" class="panel"></div>
+<div id="info" class="panel"><button class="close" id="infoClose">×</button><div id="infoBody"></div></div>
 
 <div id="controls" class="panel">
   <button class="btn small" id="btnTest">現在地の周りにテスト地点を置く</button>
   <button class="btn small sub" id="btnRotL">⟲ 向き補正</button>
   <button class="btn small sub" id="btnRotR">向き補正 ⟳</button>
   <button class="btn small sub" id="btnList">地点一覧</button>
+  <button class="btn small sub" id="btnPerson">人物モード</button>
+  <button class="btn small sub" id="btnOcc" style="display:none">人の後ろに隠す：ON</button>
 </div>
 
 <script type="module">
@@ -121,17 +131,24 @@ const DEG = Math.PI / 180;
 const EARTH_R = 6378137;          // m
 const EYE_HEIGHT = 1.5;           // スマホを構える高さ（m）
 const LABEL_UPDATE_MS = 500;
-const SPOTS_URL = 'spots.json';   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
+const SPOTS_URL = 'spots.json';
+// 人物・ジェスチャー認識（MediaPipe）
+const MP_VERSION = '0.10.35';
+const MP_MODULE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/vision_bundle.mjs`;
+const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/wasm`;
+const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
+const DETECT_INTERVAL_MS = 80;   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
 
 // spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
 const DEFAULT_DATA = {
   version: 1, exportedAt: 'embedded',
   spots: [
-    { id: 'TEST-1', name: 'テスト地点A（原点）', lat: 34.6870000, lng: 133.9220000, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: '' },
-    { id: 'TEST-2', name: 'テスト地点B（北へ50m）', lat: 34.6874492, lng: 133.9220000, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: '' },
-    { id: 'TEST-3', name: 'テスト地点C（東へ100m）', lat: 34.6870000, lng: 133.9230925, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: '' },
-    { id: 'TEST-4', name: 'テスト地点D（未登録モデル）', lat: 34.6867305, lng: 133.9216723, anchorType: 'Terrain', altitudeOffset: 0, heading: 90, scale: 1, modelId: 'mdl_missing_test_v01', label: '' },
-    { id: 'TEST-5', name: 'テスト地点E（高さ5m・2倍）', lat: 34.6871797, lng: 133.9220000, anchorType: 'Rooftop', altitudeOffset: 5, heading: 45, scale: 2, modelId: 'mdl_marker_cube_v01', label: '' }
+    { id: 'TEST-1', name: 'テスト地点A（原点）', lat: 34.6870000, lng: 133.9220000, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: 'ここが原点です。タップすると案内文が出ます' },
+    { id: 'TEST-2', name: 'テスト地点B（北へ50m）', lat: 34.6874492, lng: 133.9220000, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: '原点の真北50mの地点です' },
+    { id: 'TEST-3', name: 'テスト地点C（東へ100m）', lat: 34.6870000, lng: 133.9230925, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: '原点の真東100mの地点です' },
+    { id: 'TEST-4', name: 'テスト地点D（未登録モデル）', lat: 34.6867305, lng: 133.9216723, anchorType: 'Terrain', altitudeOffset: 0, heading: 90, scale: 1, modelId: 'mdl_missing_test_v01', label: 'モデルIDが未登録なので赤い立方体になっています' },
+    { id: 'TEST-5', name: 'テスト地点E（高さ5m・2倍）', lat: 34.6871797, lng: 133.9220000, anchorType: 'Rooftop', altitudeOffset: 5, heading: 45, scale: 2, modelId: 'mdl_marker_cube_v01', label: '高さ5mに浮いている、2倍の大きさの地点です' }
   ]
 };
 
@@ -283,11 +300,17 @@ function buildSpots() {
     group.position.copy(pos);
     const model = createModel(spot);
     model.rotation.y = -(Number(spot.heading) || 0) * DEG;  // 真北=0、時計回り
-    group.add(model);
+    const anim = new THREE.Group();   // 回転・浮遊・ジャンプ用
+    anim.add(model);
+    group.add(anim);
     const label = makeLabel();
     group.add(label);
     spotRoot.add(group);
-    state.spots.push({ spot, group, model, label, pos, baseScale: Number(spot.scale) > 0 ? Number(spot.scale) : 1 });
+    const entry = { spot, group, anim, model, label, pos, baseScale: Number(spot.scale) > 0 ? Number(spot.scale) : 1,
+      phase: Math.random() * Math.PI * 2, bounceStart: -10 };
+    group.userData.spotEntry = entry;
+    rememberColors(model);
+    state.spots.push(entry);
   }
   updateLabels(true);
   if (skipped) showMsg(`座標が正しくない地点を ${skipped} 件スキップしました`);
@@ -312,7 +335,7 @@ function updateLabels(force = false) {
     s.bearing = (Math.atan2(dx, -dz) / DEG + 360) % 360;
     const k = s.baseScale * distanceBoost(d);
     s.model.scale.setScalar(k);
-    s.label.position.set(0, 1.2 * k + 0.8, 0);
+    s.label.position.set(0, 1.2 * k + 1.2, 0);
     const distText = state.mode === 'ar' ? `${d.toFixed(0)} m` : s.spot.id;
     setLabel(s.label, s.spot.name || s.spot.id, distText);
   }
@@ -334,7 +357,10 @@ function updateHud() {
     }
     const g = state.gps;
     ui.status.textContent = g ? `GPS精度 ±${g.acc.toFixed(0)} m　向き ${state.headingDeg.toFixed(0)}°（補正 ${state.headingOffset >= 0 ? '+' : ''}${state.headingOffset}°）` : 'GPS 待機中';
-    ui.status2.textContent = `向きの取得：${state.orient.source}　データ：${state.dataSource}`;
+    const personText = vis.status === 'loading' ? '人物モード準備中…'
+      : vis.enabled ? `人物 ${vis.persons.length}人${vis.lastGesture ? '　最後のジェスチャー ' + (GESTURES[vis.lastGesture]?.emoji || '') : ''}`
+      : '人物モード OFF';
+    ui.status2.textContent = `${personText}　向き：${state.orient.source}　データ：${state.dataSource}`;
   } else {
     ui.nearest.textContent = 'PCモード：ドラッグで回転、ホイールで拡大縮小、右ドラッグで移動';
     ui.status.textContent = `原点：${state.data.spots.find(validSpot)?.name ?? '-'}　赤い線が北`;
@@ -352,6 +378,255 @@ function renderList() {
   ui.list.innerHTML = `<table>${rows || '<tr><td>地点がありません</td></tr>'}</table>`;
 }
 function escapeHtml(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// ===== 動き（回転・浮遊・ジャンプ・色）=====
+const anim = { spinBoostUntil: 0, rainbowUntil: 0 };
+function rememberColors(obj) {
+  obj.traverse(o => { if (o.isMesh && o.material && o.material.color) o.userData.baseColor = o.material.color.clone(); });
+}
+function bounce(entry) { entry.bounceStart = performance.now() / 1000; }
+function bounceAll() { for (const s of state.spots) bounce(s); }
+function animateSpots() {
+  const t = performance.now() / 1000;
+  const spin = t < anim.spinBoostUntil ? 4 : 0.6;
+  const rainbow = performance.now() < anim.rainbowUntil;
+  for (const s of state.spots) {
+    s.anim.rotation.y += spin * (1 / 60);
+    const dt = t - s.bounceStart;
+    const jump = dt >= 0 && dt < 0.7 ? Math.sin(dt / 0.7 * Math.PI) * 1.5 : 0;
+    const squash = dt >= 0 && dt < 0.7 ? 1 + 0.15 * Math.sin(dt / 0.7 * Math.PI * 2) : 1;
+    s.anim.position.y = 0.25 + 0.15 * Math.sin(t * 2 + s.phase) + jump * s.model.scale.y;
+    s.anim.scale.set(1 / squash, squash, 1 / squash);
+    s.model.traverse(o => {
+      if (!o.isMesh || !o.userData.baseColor) return;
+      if (rainbow) o.material.color.setHSL((t * 0.3 + s.phase / 6.28 + o.position.y) % 1, 0.8, 0.55);
+      else o.material.color.copy(o.userData.baseColor);
+    });
+  }
+}
+
+// ===== タップで反応＋案内文 =====
+const raycaster = new THREE.Raycaster();
+raycaster.camera = camera;
+const pointerDown = { x: 0, y: 0, t: 0 };
+ui.canvas.addEventListener('pointerdown', (e) => { pointerDown.x = e.clientX; pointerDown.y = e.clientY; pointerDown.t = performance.now(); });
+ui.canvas.addEventListener('pointerup', (e) => {
+  if (!state.mode) return;
+  if (Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y) > 10 || performance.now() - pointerDown.t > 600) return; // ドラッグは無視
+  const ndc = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(spotRoot.children, true);
+  for (const h of hits) {
+    let o = h.object;
+    while (o && !o.userData.spotEntry) o = o.parent;
+    if (o) { bounce(o.userData.spotEntry); showInfo(o.userData.spotEntry); return; }
+  }
+});
+function showInfo(entry) {
+  const s = entry.spot;
+  const dist = state.mode === 'ar' && entry.dist != null ? `　現在地から ${entry.dist.toFixed(0)} m` : '';
+  const text = s.label && String(s.label).trim()
+    ? escapeHtml(s.label)
+    : '<span class="meta">案内文はまだ登録されていません。Notionの「備考・表示テキスト」に書くと、ここに表示されます。</span>';
+  $('infoBody').innerHTML = `<h3>${escapeHtml(s.name || s.id)}</h3><div class="meta">${escapeHtml(s.id)}${dist}</div><div>${text}</div>`;
+  $('info').style.display = 'block';
+}
+$('infoClose').addEventListener('click', () => { $('info').style.display = 'none'; });
+
+// ===== 人物モード（MediaPipe：人の検出・ジェスチャー・人の切り抜き）=====
+const fx = $('fx');
+const fxCtx = fx.getContext('2d');
+function resizeFx() { fx.width = window.innerWidth; fx.height = window.innerHeight; }
+resizeFx();
+window.addEventListener('resize', resizeFx);
+
+const vis = {
+  status: 'off',          // off / loading / on / error
+  pose: null, gesture: null,
+  enabled: false, occlusion: true,
+  tick: 0, lastDetect: 0,
+  persons: [], prevPersonCount: 0,
+  maskCanvas: document.createElement('canvas'), maskImage: null, hasMask: false,
+  streak: { name: '', n: 0 }, lastFire: 0,
+  lastGesture: '', lastGestureAt: 0, handPos: null
+};
+const GESTURES = {
+  Open_Palm: { emoji: '👋', label: 'パー：みんなジャンプ！', run: () => bounceAll() },
+  Victory: { emoji: '✌️', label: 'ピース：カラフル＆高速回転！', run: () => { anim.rainbowUntil = performance.now() + 5000; anim.spinBoostUntil = performance.now() / 1000 + 5; } },
+  Thumb_Up: { emoji: '👍', label: 'グッド：最寄りの案内を表示', run: () => {
+    const near = [...state.spots].sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9))[0];
+    if (near) { bounce(near); showInfo(near); }
+  } }
+};
+
+async function loadVision() {
+  vis.status = 'loading'; updatePersonButtons(); updateHud();
+  showMsg('人物モードを準備中です（初回は数秒〜数十秒かかります）', 0);
+  try {
+    const { FilesetResolver, PoseLandmarker, GestureRecognizer } = await import(MP_MODULE);
+    const fileset = await FilesetResolver.forVisionTasks(MP_WASM);
+    const make = async (delegate) => {
+      vis.pose = await PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: POSE_MODEL, delegate },
+        runningMode: 'VIDEO', numPoses: 3, outputSegmentationMasks: true
+      });
+      vis.gesture = await GestureRecognizer.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: GESTURE_MODEL, delegate },
+        runningMode: 'VIDEO', numHands: 1
+      });
+    };
+    try { await make('GPU'); } catch (e) { console.warn('GPUで準備できないためCPUで実行します', e); await make('CPU'); }
+    vis.status = 'on'; vis.enabled = true;
+    showMsg('人物モード ON：人が映ると反応します。パー👋・ピース✌️・グッド👍を試してください', 4000);
+  } catch (e) {
+    vis.status = 'error';
+    reportError('人物モード', e);
+    showMsg('人物モードを準備できませんでした', 4000);
+  }
+  updatePersonButtons(); updateHud();
+}
+
+function updatePersonButtons() {
+  const b = $('btnPerson');
+  b.textContent = vis.status === 'loading' ? '人物モード 準備中…' : vis.enabled ? '人物モード：ON' : '人物モード：OFF';
+  b.classList.toggle('on', vis.enabled);
+  b.classList.toggle('sub', !vis.enabled);
+  $('btnOcc').style.display = vis.enabled ? 'inline-block' : 'none';
+  $('btnOcc').textContent = `人の後ろに隠す：${vis.occlusion ? 'ON' : 'OFF'}`;
+}
+
+$('btnPerson').addEventListener('click', () => {
+  if (vis.status === 'loading') return;
+  if (!state.stream) { showMsg('カメラが使えないため、人物モードは使えません'); return; }
+  if (!vis.pose) { loadVision(); return; }
+  vis.enabled = !vis.enabled;
+  if (!vis.enabled) { vis.persons = []; vis.hasMask = false; fxCtx.clearRect(0, 0, fx.width, fx.height); }
+  updatePersonButtons(); updateHud();
+});
+$('btnOcc').addEventListener('click', () => { vis.occlusion = !vis.occlusion; updatePersonButtons(); });
+
+function runPose(ts) {
+  const r = vis.pose.detectForVideo(ui.cam, ts);
+  vis.persons = (r.landmarks || []).map(lm => ({ nose: lm[0], ls: lm[11], rs: lm[12] }));
+  const masks = r.segmentationMasks || [];
+  if (masks.length) {
+    const w = masks[0].width, h = masks[0].height;
+    if (!vis.maskImage || vis.maskImage.width !== w || vis.maskImage.height !== h) {
+      vis.maskCanvas.width = w; vis.maskCanvas.height = h;
+      vis.maskImage = new ImageData(w, h);
+    }
+    const out = vis.maskImage.data;
+    out.fill(0);
+    for (const m of masks) {
+      const a = m.getAsFloat32Array();
+      for (let i = 0, j = 3; i < a.length; i++, j += 4) {
+        const v = a[i] * 255;
+        if (v > out[j]) out[j] = v;
+      }
+    }
+    vis.maskCanvas.getContext('2d').putImageData(vis.maskImage, 0, 0);
+    vis.hasMask = true;
+  } else {
+    vis.hasMask = false;
+  }
+  for (const m of masks) { try { m.close(); } catch (e) { /* 古い版にはない */ } }
+  // 人が新しく映ったら、地点がジャンプして反応する
+  if (vis.persons.length > vis.prevPersonCount) bounceAll();
+  vis.prevPersonCount = vis.persons.length;
+}
+
+function runGesture(ts) {
+  const r = vis.gesture.recognizeForVideo(ui.cam, ts);
+  const top = r.gestures && r.gestures[0] && r.gestures[0][0];
+  const name = top && top.score > 0.6 ? top.categoryName : 'None';
+  const hand = r.landmarks && r.landmarks[0];
+  vis.handPos = hand ? hand[9] : null;
+  if (name === vis.streak.name) vis.streak.n++; else vis.streak = { name, n: 1 };
+  const g = GESTURES[name];
+  const now = performance.now();
+  if (g && vis.streak.n === 3 && now - vis.lastFire > 1500) {   // 3回続けて同じジェスチャーなら発動
+    vis.lastFire = now;
+    vis.lastGesture = name; vis.lastGestureAt = now;
+    g.run();
+    showMsg(`${g.emoji} ${g.label}`, 1500);
+    updateHud();
+  }
+}
+
+function detectPeople() {
+  if (!vis.enabled || !vis.pose || ui.cam.readyState < 2) return;
+  const now = performance.now();
+  if (now - vis.lastDetect < DETECT_INTERVAL_MS) return;
+  vis.lastDetect = now;
+  vis.tick++;
+  try {
+    if (vis.tick % 2 === 0) runPose(now); else runGesture(now);
+  } catch (e) { reportError('人物の認識', e); }
+}
+
+// 画面上の座標（object-fit: cover と同じ切り取り方）
+function videoRect() {
+  const vw = ui.cam.videoWidth, vh = ui.cam.videoHeight, W = fx.width, H = fx.height;
+  if (!vw || !vh) return null;
+  const sc = Math.max(W / vw, H / vh);
+  const dw = vw * sc, dh = vh * sc;
+  return { x: (W - dw) / 2, y: (H - dh) / 2, w: dw, h: dh };
+}
+
+function drawStar(ctx, x, y, r, rot) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 === 0 ? r : r * 0.45;
+    const a = rot + i * Math.PI / 5;
+    ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  ctx.closePath(); ctx.fill();
+}
+
+function drawPeopleFx() {
+  fxCtx.clearRect(0, 0, fx.width, fx.height);
+  if (!vis.enabled || state.mode !== 'ar') return;
+  const vr = videoRect();
+  if (!vr) return;
+  // 人の部分だけカメラ映像を上に描き直す → 3Dの立方体が人の後ろに隠れて見える
+  if (vis.occlusion && vis.hasMask) {
+    fxCtx.save();
+    fxCtx.drawImage(vis.maskCanvas, vr.x, vr.y, vr.w, vr.h);
+    fxCtx.globalCompositeOperation = 'source-in';
+    fxCtx.drawImage(ui.cam, vr.x, vr.y, vr.w, vr.h);
+    fxCtx.restore();
+  }
+  // 人の頭の上に、輪と回る星を出す
+  const t = performance.now() / 1000;
+  for (const p of vis.persons) {
+    if (!p.nose) continue;
+    const hx = vr.x + p.nose.x * vr.w, hy = vr.y + p.nose.y * vr.h;
+    const sw = p.ls && p.rs ? Math.abs(p.ls.x - p.rs.x) * vr.w : 80;
+    const size = Math.max(30, sw * 0.6);
+    const cy = hy - size * 1.3;
+    fxCtx.save();
+    fxCtx.strokeStyle = 'rgba(250, 204, 21, 0.9)'; fxCtx.lineWidth = Math.max(3, size * 0.08);
+    fxCtx.shadowColor = '#facc15'; fxCtx.shadowBlur = 15;
+    fxCtx.beginPath(); fxCtx.ellipse(hx, cy, size * 0.7, size * 0.22, 0, 0, Math.PI * 2); fxCtx.stroke();
+    fxCtx.fillStyle = '#fde68a';
+    for (let i = 0; i < 3; i++) {
+      const a = t * 2 + i * (Math.PI * 2 / 3);
+      drawStar(fxCtx, hx + Math.cos(a) * size * 0.7, cy + Math.sin(a) * size * 0.22, size * 0.14, t * 3);
+    }
+    fxCtx.restore();
+  }
+  // ジェスチャーが発動した直後は、手の位置に絵文字を出す
+  const g = GESTURES[vis.lastGesture];
+  if (g && performance.now() - vis.lastGestureAt < 1200 && vis.handPos) {
+    const k = (performance.now() - vis.lastGestureAt) / 1200;
+    fxCtx.save();
+    fxCtx.globalAlpha = 1 - k;
+    fxCtx.font = `${Math.round(60 + k * 40)}px sans-serif`;
+    fxCtx.textAlign = 'center';
+    fxCtx.fillText(g.emoji, vr.x + vis.handPos.x * vr.w, vr.y + vis.handPos.y * vr.h - k * 60);
+    fxCtx.restore();
+  }
+}
 
 // ===== 端末の向き（AR）=====
 const zee = new THREE.Vector3(0, 0, 1);
@@ -609,6 +884,7 @@ async function startPC() {
   $('btnTest').style.display = 'none';
   $('btnRotL').style.display = 'none';
   $('btnRotR').style.display = 'none';
+  $('btnPerson').style.display = 'none';
   buildSpots();
   enterRunning();
 }
@@ -641,7 +917,7 @@ $('btnTest').addEventListener('click', () => {
   ];
   state.data = {
     version: 1, exportedAt: 'その場で作成',
-    spots: defs.map(d => ({ id: d.id, name: d.name, ...offsetLatLng(lat, lng, d.e, d.n), anchorType: 'Terrain', altitudeOffset: 0, heading: d.heading, scale: 1, modelId: d.modelId, label: '' }))
+    spots: defs.map(d => ({ id: d.id, name: d.name, ...offsetLatLng(lat, lng, d.e, d.n), anchorType: 'Terrain', altitudeOffset: 0, heading: d.heading, scale: 1, modelId: d.modelId, label: `あなたの${d.name.replace('（未登録モデル）', '')}の位置に置いたテスト地点です` }))
   };
   state.dataSource = '現在地の周りのテスト地点';
   buildSpots();
@@ -659,7 +935,8 @@ renderer.setAnimationLoop(() => {
   } else if (state.mode === 'pc' && state.controls) {
     state.controls.update();
   }
-  if (state.mode) updateLabels();
+  if (state.mode) { updateLabels(); animateSpots(); }
+  if (state.mode === 'ar') { detectPeople(); drawPeopleFx(); }
   renderer.render(scene, camera);
   frameCount++;
   } catch (e) {
