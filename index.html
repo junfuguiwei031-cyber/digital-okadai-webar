@@ -48,6 +48,13 @@
   #info .meta { color: #94a3b8; font-size: 12px; }
   #info .close { position: absolute; right: 8px; top: 6px; background: none; border: 0; color: #fff; font-size: 22px; }
   .btn.on { background: #16a34a; }
+  #presBar { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(10px, env(safe-area-inset-bottom)); z-index: 6; display: none; gap: 8px; }
+  #presBar .btn { display: inline-block; width: auto; margin: 0; padding: 12px 18px; font-size: 16px; }
+  #presStep { position: fixed; right: 10px; top: max(10px, env(safe-area-inset-top)); z-index: 6; display: none; font-size: 13px; }
+  #qrBox { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.85); }
+  #qrBox .card { background: #fff; color: #111; border-radius: 16px; padding: 20px; text-align: center; max-width: 90vw; }
+  #qrBox canvas { width: min(70vw, 60vh); height: auto; image-rendering: pixelated; }
+  #qrBox p { font-size: 13px; word-break: break-all; margin: 8px 0 0; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
 </style>
 <script type="importmap">
@@ -68,7 +75,8 @@
     <p>スマホのカメラ映像に、登録された地点の目印（立方体）を重ねて表示します。位置はGPS、向きはスマホのコンパスで決めるため、数m〜十数mずれることがあります。</p>
     <div id="lineBanner">LINEアプリの中のブラウザで開いています。カメラや位置情報が使えないことがあるので、<a id="lineOpen" href="#">Safari／Chromeで開き直す</a>か、右上のメニューから「ブラウザで開く」を選んでください。</div>
     <p id="secureWarn" class="warn" style="display:none">このページは https で開かれていないため、カメラ・GPSが使えません。スマホで試すときは https のURLで開いてください。</p>
-    <button class="btn" id="btnAR">スマホでARを始める</button>
+    <button class="btn" id="btnPresent" style="background:#9333ea">プレゼンモードを始める（室内・GPS不要）</button>
+    <button class="btn" id="btnAR">スマホでARを始める（屋外・GPS）</button>
     <button class="btn sub" id="btnPC">PCで地点を見る（センサー不要）</button>
     <p style="font-size:12px">ARを始める前に、カメラ・位置情報などの使用許可をお願いする画面が出ます。データはこの端末の中だけで使われ、どこにも送信されません。「人物モード」の人やジェスチャーの認識も、この端末の中だけで行います。</p>
   </div>
@@ -97,6 +105,9 @@
 <div id="err" class="panel" style="position:fixed;left:8px;right:8px;bottom:120px;z-index:9;display:none;font-size:12px;color:#fca5a5;white-space:pre-wrap;max-height:30vh;overflow:auto"></div>
 
 <div id="list" class="panel"></div>
+<div id="presBar"><button class="btn sub" id="btnPrev">◀ 戻る</button><button class="btn" id="btnNext">次へ ▶</button><button class="btn sub" id="btnCenter">正面に戻す</button><button class="btn sub" id="btnQR">QR</button></div>
+<div id="presStep" class="panel"></div>
+<div id="qrBox"><div class="card"><div style="font-weight:700;font-size:18px">スマホで参加しよう</div><canvas id="qrCanvas"></canvas><p id="qrUrl"></p><p style="color:#555">（画面をタップで閉じる）</p></div></div>
 <div id="info" class="panel"><button class="close" id="infoClose">×</button><div id="infoBody"></div></div>
 
 <div id="controls" class="panel">
@@ -138,7 +149,11 @@ const MP_MODULE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER
 const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSION}/wasm`;
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
-const DETECT_INTERVAL_MS = 80;   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
+const DETECT_INTERVAL_MS = 80;
+const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+const params = new URLSearchParams(location.search);
+const PARAM_PRESENT = params.get('mode') === 'present';
+const PARAM_AUDIENCE = params.get('audience') === '1';   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
 
 // spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
 const DEFAULT_DATA = {
@@ -344,6 +359,12 @@ function updateLabels(force = false) {
 
 // ===== HUD =====
 function updateHud() {
+  if (state.mode === 'present') {
+    ui.nearest.textContent = PARAM_AUDIENCE ? 'スマホを動かして、周りを見回してみてください' : `プレゼンモード：${PRES_STEPS[pres.step].name}`;
+    ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人` : '人物モード OFF';
+    ui.status2.textContent = pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`;
+    return;
+  }
   if (state.mode === 'ar') {
     const near = [...state.spots].sort((a, b) => a.dist - b.dist)[0];
     if (!state.gps) {
@@ -385,7 +406,7 @@ function rememberColors(obj) {
   obj.traverse(o => { if (o.isMesh && o.material && o.material.color) o.userData.baseColor = o.material.color.clone(); });
 }
 function bounce(entry) { entry.bounceStart = performance.now() / 1000; }
-function bounceAll() { for (const s of state.spots) bounce(s); }
+function bounceAll() { for (const s of state.spots) bounce(s); if (typeof pres !== 'undefined') pres.items.forEach(it => { it.bounceStart = performance.now() / 1000; }); }
 function animateSpots() {
   const t = performance.now() / 1000;
   const spin = t < anim.spinBoostUntil ? 4 : 0.6;
@@ -454,14 +475,15 @@ const GESTURES = {
   Open_Palm: { emoji: '👋', label: 'パー：みんなジャンプ！', run: () => bounceAll() },
   Victory: { emoji: '✌️', label: 'ピース：カラフル＆高速回転！', run: () => { anim.rainbowUntil = performance.now() + 5000; anim.spinBoostUntil = performance.now() / 1000 + 5; } },
   Thumb_Up: { emoji: '👍', label: 'グッド：最寄りの案内を表示', run: () => {
+    if (state.mode === 'present') { presBurst(pres.title.obj.getWorldPosition(new THREE.Vector3()), 120); return; }
     const near = [...state.spots].sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9))[0];
     if (near) { bounce(near); showInfo(near); }
   } }
 };
 
-async function loadVision() {
+async function loadVision(enableAfter = true) {
   vis.status = 'loading'; updatePersonButtons(); updateHud();
-  showMsg('人物モードを準備中です（初回は数秒〜数十秒かかります）', 0);
+  if (enableAfter) showMsg('人物モードを準備中です（初回は数秒〜数十秒かかります）', 0);
   try {
     const { FilesetResolver, PoseLandmarker, GestureRecognizer } = await import(MP_MODULE);
     const fileset = await FilesetResolver.forVisionTasks(MP_WASM);
@@ -476,8 +498,10 @@ async function loadVision() {
       });
     };
     try { await make('GPU'); } catch (e) { console.warn('GPUで準備できないためCPUで実行します', e); await make('CPU'); }
-    vis.status = 'on'; vis.enabled = true;
-    showMsg('人物モード ON：人が映ると反応します。パー👋・ピース✌️・グッド👍を試してください', 4000);
+    vis.status = 'on';
+    // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
+    vis.enabled = enableAfter || (state.mode === 'present' && pres.step >= 3 && !PARAM_AUDIENCE);
+    if (enableAfter) showMsg('人物モード ON：人が映ると反応します。パー👋・ピース✌️・グッド👍を試してください', 4000);
   } catch (e) {
     vis.status = 'error';
     reportError('人物モード', e);
@@ -489,6 +513,7 @@ async function loadVision() {
 function updatePersonButtons() {
   const b = $('btnPerson');
   b.textContent = vis.status === 'loading' ? '人物モード 準備中…' : vis.enabled ? '人物モード：ON' : '人物モード：OFF';
+  if (vis.status === 'loading' && !vis.enabled) b.textContent = '人物モード 準備中…';
   b.classList.toggle('on', vis.enabled);
   b.classList.toggle('sub', !vis.enabled);
   $('btnOcc').style.display = vis.enabled ? 'inline-block' : 'none';
@@ -585,7 +610,7 @@ function drawStar(ctx, x, y, r, rot) {
 
 function drawPeopleFx() {
   fxCtx.clearRect(0, 0, fx.width, fx.height);
-  if (!vis.enabled || state.mode !== 'ar') return;
+  if (!vis.enabled || (state.mode !== 'ar' && state.mode !== 'present')) return;
   const vr = videoRect();
   if (!vr) return;
   // 人の部分だけカメラ映像を上に描き直す → 3Dの立方体が人の後ろに隠れて見える
@@ -718,6 +743,7 @@ function iconFor(st) {
 function renderPerm() {
   const rows = PERM_ITEMS.map(item => {
     const p = perm[item.key];
+    if (item.key === 'geo' && state.pendingMode === 'present') return '';
     if (p.status === 'notneeded' && item.key === 'motion') return '';
     const label = { granted: '許可済み', denied: '拒否されています', error: '使えません', unknown: '', asking: '確認中…' }[p.status] || '';
     const showBtn = p.status === 'unknown' || p.status === 'error';
@@ -729,10 +755,12 @@ function renderPerm() {
   $('permRows').innerHTML = rows;
   $('permRows').querySelectorAll('button[data-perm]').forEach(b => b.addEventListener('click', () => askPerm(b.dataset.perm)));
   const ok = (k) => perm[k].status === 'granted' || perm[k].status === 'notneeded';
-  const allOk = ok('geo') && ok('cam') && ok('motion');
-  const anyDenied = ['geo', 'cam', 'motion'].some(k => perm[k].status === 'denied');
-  $('btnPermGo').disabled = !(ok('geo') || ok('cam'));
-  $('btnPermGo').textContent = allOk ? 'ARを始める' : 'このまま始める（一部の機能が使えません）';
+  const keys = state.pendingMode === 'present' ? ['cam', 'motion'] : ['geo', 'cam', 'motion'];
+  const allOk = keys.every(ok);
+  const anyDenied = keys.some(k => perm[k].status === 'denied');
+  $('btnPermGo').disabled = state.pendingMode === 'present' ? false : !(ok('geo') || ok('cam'));
+  const goLabel = state.pendingMode === 'present' ? 'プレゼンモードを始める' : 'ARを始める';
+  $('btnPermGo').textContent = allOk ? goLabel : 'このまま始める（一部の機能が使えません）';
   $('btnPermAll').style.display = allOk ? 'none' : 'block';
   $('btnPermReload').style.display = anyDenied ? 'block' : 'none';
 }
@@ -790,7 +818,7 @@ function askPerm(key) {
 async function askAll() {
   // 向きセンサー（iPhone）はボタン直後でないと確認画面が出ないので最初に呼ぶ
   if (perm.motion.status === 'unknown') await askMotion();
-  if (perm.geo.status === 'unknown' || perm.geo.status === 'error') await askGeo();
+  if (state.pendingMode !== 'present' && (perm.geo.status === 'unknown' || perm.geo.status === 'error')) await askGeo();
   if (perm.cam.status === 'unknown' || perm.cam.status === 'error') await askCam();
 }
 
@@ -805,7 +833,8 @@ async function precheckPerm() {
   }
 }
 
-async function openPerm() {
+async function openPerm(mode) {
+  state.pendingMode = mode === 'present' ? 'present' : 'ar';
   ui.start.style.display = 'none';
   $('perm').style.display = 'flex';
   await precheckPerm();
@@ -815,7 +844,7 @@ async function openPerm() {
 $('btnPermAll').addEventListener('click', askAll);
 $('btnPermReload').addEventListener('click', () => location.reload());
 $('btnPermBack').addEventListener('click', () => { $('perm').style.display = 'none'; ui.start.style.display = 'flex'; });
-$('btnPermGo').addEventListener('click', () => { $('perm').style.display = 'none'; startAR(); });
+$('btnPermGo').addEventListener('click', () => { $('perm').style.display = 'none'; if (state.pendingMode === 'present') startPresent(); else startAR(); });
 
 if (inLine) {
   $('lineBanner').style.display = 'block';
@@ -823,6 +852,262 @@ if (inLine) {
   u.searchParams.set('openExternalBrowser', '1');
   $('lineOpen').href = u.toString();
 }
+
+// ===== プレゼンモード（室内・GPS不要）=====
+// 開始時にカメラが向いている方向を「正面」として、周りにオブジェクトを並べる
+const pres = {
+  root: new THREE.Group(),
+  step: 0, items: [], title: null,
+  centered: false, startedAt: 0, dragLook: false, gotOrientation: false,
+  yaw: 0, pitch: 0,
+  particles: null
+};
+const PRES_STEPS = [
+  { name: 'スタンバイ（カメラ映像のみ）' },
+  { name: 'タイトルが現れる' },
+  { name: 'オブジェクトが周りに出現' },
+  { name: '人物モード（パー・ピース・グッド）' },
+  { name: 'フィナーレ' }
+];
+const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
+
+function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return x >= 1 ? 1 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+
+function makeTitle() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024; canvas.height = 320;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 1024, 0);
+  g.addColorStop(0, '#60a5fa'); g.addColorStop(0.5, '#c084fc'); g.addColorStop(1, '#f472b6');
+  ctx.fillStyle = 'rgba(15,23,42,0.55)';
+  ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(10, 10, 1004, 300, 40); else ctx.rect(10, 10, 1004, 300); ctx.fill();
+  ctx.strokeStyle = g; ctx.lineWidth = 8; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 130px sans-serif'; ctx.fillStyle = g;
+  ctx.shadowColor = '#a78bfa'; ctx.shadowBlur = 30;
+  ctx.fillText('デジタル岡大', 512, 135);
+  ctx.shadowBlur = 0; ctx.font = 'bold 56px sans-serif'; ctx.fillStyle = '#e2e8f0';
+  ctx.fillText('AR PROJECT', 512, 245);
+  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+  return mesh;
+}
+
+function buildPresentation() {
+  scene.add(pres.root);
+  // タイトル：正面4m
+  const title = makeTitle();
+  const titleWrap = new THREE.Group(); titleWrap.position.set(0, 0.35, -4); titleWrap.add(title);
+  pres.root.add(titleWrap);
+  pres.title = { obj: titleWrap, mesh: title, appearAt: -1, visible: false, bounceStart: -10, phase: 0 };
+  // 立方体：周り360°に8個（正面寄りから順に出る）
+  const angles = [-35, 35, -75, 75, -120, 120, -165, 165];
+  angles.forEach((deg, i) => {
+    const r = 3.2 + (i % 3) * 0.6;
+    const a = deg * DEG;
+    const wrap = new THREE.Group();
+    wrap.position.set(Math.sin(a) * r, -0.5 + (i % 4) * 0.35, -Math.cos(a) * r);
+    const cube = makeMarkerCube(PRES_COLORS[i % PRES_COLORS.length]);
+    cube.position.y = -0.5;
+    const holder = new THREE.Group(); holder.add(cube);
+    wrap.add(holder);
+    wrap.scale.setScalar(0.001);
+    pres.root.add(wrap);
+    rememberColors(cube);
+    pres.items.push({ obj: wrap, holder, model: cube, order: i, appearAt: -1, visible: false, bounceStart: -10, phase: Math.random() * 6.28, size: 0.55 + (i % 3) * 0.12 });
+  });
+  title.scale.setScalar(0.001);
+  // パーティクル
+  const N = 600;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.07, vertexColors: true, transparent: true, depthWrite: false }));
+  pts.frustumCulled = false;
+  pres.root.add(pts);
+  pres.particles = { pts, geo, N, life: new Float32Array(N), vel: new Float32Array(N * 3), next: 0 };
+  for (let i = 0; i < N; i++) geo.attributes.position.array[i * 3 + 1] = -9999;
+}
+
+function presBurst(worldPos, count = 60, confetti = false) {
+  const P = pres.particles; if (!P) return;
+  const local = pres.root.worldToLocal(worldPos.clone());
+  const pos = P.geo.attributes.position.array, col = P.geo.attributes.color.array;
+  const c = new THREE.Color();
+  for (let k = 0; k < count; k++) {
+    const i = P.next; P.next = (P.next + 1) % P.N;
+    pos[i * 3] = local.x + (confetti ? (Math.random() - 0.5) * 8 : 0);
+    pos[i * 3 + 1] = local.y + (confetti ? 2.5 + Math.random() : 0);
+    pos[i * 3 + 2] = local.z + (confetti ? (Math.random() - 0.5) * 8 : 0);
+    const sp = confetti ? 0.3 : 2 + Math.random() * 2;
+    const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
+    P.vel[i * 3] = Math.sin(ph) * Math.cos(th) * sp;
+    P.vel[i * 3 + 1] = Math.cos(ph) * sp + (confetti ? -0.5 : 1);
+    P.vel[i * 3 + 2] = Math.sin(ph) * Math.sin(th) * sp;
+    P.life[i] = confetti ? 4 : 1.2 + Math.random() * 0.6;
+    c.setHSL(Math.random(), 0.85, 0.6);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  P.geo.attributes.position.needsUpdate = true; P.geo.attributes.color.needsUpdate = true;
+}
+
+function updateParticles(dt) {
+  const P = pres.particles; if (!P) return;
+  const pos = P.geo.attributes.position.array;
+  for (let i = 0; i < P.N; i++) {
+    if (P.life[i] <= 0) continue;
+    P.life[i] -= dt;
+    P.vel[i * 3 + 1] -= 2.5 * dt;
+    pos[i * 3] += P.vel[i * 3] * dt; pos[i * 3 + 1] += P.vel[i * 3 + 1] * dt; pos[i * 3 + 2] += P.vel[i * 3 + 2] * dt;
+    if (P.life[i] <= 0) pos[i * 3 + 1] = -9999;
+  }
+  P.geo.attributes.position.needsUpdate = true;
+}
+
+function currentHeading() {
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  return Math.atan2(fwd.x, -fwd.z) / DEG;
+}
+function recenter() { pres.root.rotation.y = -currentHeading() * DEG; pres.centered = true; }
+
+function setVisible(it, v, delay = 0) {
+  if (it.visible === v) return;
+  it.visible = v;
+  it.appearAt = performance.now() / 1000 + delay;
+  it.burstDone = false;
+}
+
+function goStep(i) {
+  const prev = pres.step;
+  pres.step = Math.max(0, Math.min(PRES_STEPS.length - 1, i));
+  const s = pres.step;
+  setVisible(pres.title, s >= 1);
+  pres.items.forEach((it, k) => setVisible(it, s >= 2, s >= 2 && prev < 2 ? k * 0.35 : 0));
+  if (s >= 3 && !PARAM_AUDIENCE) {
+    if (!vis.pose && vis.status !== 'loading') loadVision(true);
+    else if (vis.pose) { vis.enabled = true; updatePersonButtons(); }
+  } else if (s < 3 && vis.enabled) {
+    vis.enabled = false; vis.persons = []; vis.hasMask = false; updatePersonButtons();
+  }
+  if (s === 4 && prev !== 4) {
+    anim.rainbowUntil = performance.now() + 8000; anim.spinBoostUntil = performance.now() / 1000 + 8;
+    bounceAll();
+    presBurst(camera.position.clone().add(new THREE.Vector3(0, 0, 0)), 400, true);
+  }
+  $('presStep').textContent = `${s + 1} / ${PRES_STEPS.length}　${PRES_STEPS[s].name}`;
+  updateHud();
+}
+
+function updatePresentation() {
+  const now = performance.now() / 1000;
+  const dt = Math.min(0.05, now - (pres.lastT || now)); pres.lastT = now;
+  // 最初に向きが取れたら、そのときの方向を正面にする
+  if (state.orient.beta != null && !pres.gotOrientation) { pres.gotOrientation = true; pres.firstOrientAt = now; }
+  if (!pres.centered && pres.gotOrientation && now - pres.firstOrientAt > 0.8) recenter();  // 向きが落ち着いてから正面を決める
+  if (!pres.gotOrientation && !pres.dragLook && now - pres.startedAt > 1.5) { pres.dragLook = true; updateHud(); }
+  const rainbow = performance.now() < anim.rainbowUntil;
+  const spin = now < anim.spinBoostUntil ? 4 : 0.8;
+  // タイトル
+  const T = pres.title;
+  const tk = T.visible ? Math.max(0, easeOutBack(Math.max(0, now - T.appearAt) / 0.7)) : Math.max(0, 1 - Math.max(0, now - T.appearAt) / 0.3);
+  T.mesh.scale.setScalar(Math.max(0.001, tk));
+  T.obj.position.y = 0.35 + 0.08 * Math.sin(now * 1.5);
+  T.mesh.lookAt(camera.position);
+  if (T.visible && !T.burstDone && now >= T.appearAt) { T.burstDone = true; presBurst(T.obj.getWorldPosition(new THREE.Vector3()), 150); }
+  // 立方体
+  for (const it of pres.items) {
+    let k;
+    if (it.visible) k = now < it.appearAt ? 0 : easeOutBack((now - it.appearAt) / 0.6);
+    else k = Math.max(0, 1 - Math.max(0, now - it.appearAt) / 0.3);
+    it.obj.scale.setScalar(Math.max(0.001, k * it.size));
+    if (it.visible && !it.burstDone && now >= it.appearAt) { it.burstDone = true; presBurst(it.obj.getWorldPosition(new THREE.Vector3()), 50); }
+    it.holder.rotation.y += spin * dt;
+    const bt = now - it.bounceStart;
+    const jump = bt >= 0 && bt < 0.7 ? Math.sin(bt / 0.7 * Math.PI) * 1.2 : 0;
+    it.holder.position.y = 0.12 * Math.sin(now * 2 + it.phase) + jump;
+    it.model.traverse(o => {
+      if (!o.isMesh || !o.userData.baseColor) return;
+      if (rainbow) o.material.color.setHSL((now * 0.3 + it.phase / 6.28 + o.position.y) % 1, 0.8, 0.55);
+      else o.material.color.copy(o.userData.baseColor);
+    });
+  }
+  updateParticles(dt);
+}
+
+// センサーがない端末用：ドラッグで見回す
+const drag = { on: false, x: 0, y: 0 };
+ui.canvas.addEventListener('pointerdown', (e) => { if (state.mode === 'present' && pres.dragLook) { drag.on = true; drag.x = e.clientX; drag.y = e.clientY; } });
+window.addEventListener('pointerup', () => { drag.on = false; });
+window.addEventListener('pointermove', (e) => {
+  if (!drag.on) return;
+  pres.yaw -= (e.clientX - drag.x) * 0.25 * DEG; pres.pitch -= (e.clientY - drag.y) * 0.25 * DEG;
+  pres.pitch = Math.max(-1.4, Math.min(1.4, pres.pitch));
+  drag.x = e.clientX; drag.y = e.clientY;
+  camera.quaternion.setFromEuler(new THREE.Euler(pres.pitch, pres.yaw, 0, 'YXZ'));
+});
+
+async function startPresent() {
+  if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', onOrientation);
+  else window.addEventListener('deviceorientation', onOrientation);
+  state.mode = 'present';
+  pres.startedAt = performance.now() / 1000;
+  buildPresentation();
+  ui.start.style.display = 'none';
+  ui.hud.style.display = 'block';
+  ui.controls.style.display = 'none';
+  $('presBar').style.display = PARAM_AUDIENCE ? 'none' : 'flex';
+  $('presStep').style.display = 'none';  // 段階はHUDに表示する
+  if (state.stream) {
+    ui.cam.srcObject = state.stream; ui.cam.style.display = 'block';
+    await ui.cam.play().catch(() => {});
+    if (!PARAM_AUDIENCE) loadVision(false);   // 人物モードは裏で先に準備しておく
+  } else {
+    scene.background = new THREE.Color(0x1e293b);
+  }
+  goStep(0);
+  if (PARAM_AUDIENCE) { setTimeout(() => goStep(1), 600); setTimeout(() => goStep(2), 1800); }
+}
+
+$('btnNext').addEventListener('click', () => goStep(pres.step + 1));
+$('btnPrev').addEventListener('click', () => goStep(pres.step - 1));
+$('btnCenter').addEventListener('click', () => { if (pres.dragLook) { pres.yaw = 0; pres.pitch = 0; camera.quaternion.identity(); } else recenter(); });
+window.addEventListener('keydown', (e) => {
+  if (state.mode !== 'present' || PARAM_AUDIENCE) return;
+  // プレゼン用リモコン（PageDown/PageUp）やキーボードでも操作できる
+  if (['ArrowRight', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); goStep(pres.step + 1); }
+  else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); goStep(pres.step - 1); }
+  else if (e.key === 'r' || e.key === 'R') recenter();
+  else if (e.key === 'q' || e.key === 'Q') showQR();
+});
+
+// 参加用QRコード（聞いている人がスマホで開くURL）
+function audienceUrl() {
+  const u = new URL(location.href);
+  u.search = '';
+  u.searchParams.set('mode', 'present');
+  u.searchParams.set('audience', '1');
+  u.searchParams.set('openExternalBrowser', '1');
+  return u.toString();
+}
+function loadScript(src) {
+  return new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('読み込み失敗：' + src)); document.head.appendChild(sc); });
+}
+async function showQR() {
+  try {
+    if (!window.qrcode) await loadScript(QR_LIB);
+    const url = audienceUrl();
+    const qr = window.qrcode(0, 'M'); qr.addData(url); qr.make();
+    const n = qr.getModuleCount(), cell = 10, margin = 4 * cell;
+    const cv = $('qrCanvas'); cv.width = cv.height = n * cell + margin * 2;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect(margin + c * cell, margin + r * cell, cell, cell);
+    $('qrUrl').textContent = url;
+    $('qrBox').style.display = 'flex';
+  } catch (e) { reportError('QRコード', e); }
+}
+$('btnQR').addEventListener('click', showQR);
+$('qrBox').addEventListener('click', () => { $('qrBox').style.display = 'none'; });
 
 // ===== AR モード開始 =====
 async function startAR() {
@@ -897,7 +1182,9 @@ function enterRunning() {
 }
 
 // ===== ボタン =====
-$('btnAR').addEventListener('click', openPerm);
+$('btnAR').addEventListener('click', () => openPerm('ar'));
+$('btnPresent').addEventListener('click', () => openPerm('present'));
+if (PARAM_PRESENT) { $('btnAR').classList.add('sub'); }
 $('btnPC').addEventListener('click', startPC);
 $('btnRotL').addEventListener('click', () => { state.headingOffset -= 5; updateHud(); });
 $('btnRotR').addEventListener('click', () => { state.headingOffset += 5; updateHud(); });
@@ -928,7 +1215,11 @@ $('btnTest').addEventListener('click', () => {
 let frameCount = 0;
 renderer.setAnimationLoop(() => {
   try {
-  if (state.mode === 'ar') {
+  if (state.mode === 'present') {
+    if (!pres.dragLook) updateCameraOrientation();
+    camera.position.set(0, 0, 0);
+    updatePresentation();
+  } else if (state.mode === 'ar') {
     updateCameraOrientation();
     if (state.userPosReady) state.userPos.lerp(state.userTarget, 0.08);
     camera.position.set(state.userPos.x, EYE_HEIGHT, state.userPos.z);
@@ -936,7 +1227,7 @@ renderer.setAnimationLoop(() => {
     state.controls.update();
   }
   if (state.mode) { updateLabels(); animateSpots(); }
-  if (state.mode === 'ar') { detectPeople(); drawPeopleFx(); }
+  if (state.mode === 'ar' || state.mode === 'present') { detectPeople(); drawPeopleFx(); }
   renderer.render(scene, camera);
   frameCount++;
   } catch (e) {
