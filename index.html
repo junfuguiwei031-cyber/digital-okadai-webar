@@ -154,6 +154,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
+const APP_VERSION = 'v2026-12-13-magic2';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
@@ -365,8 +366,8 @@ function updateLabels(force = false) {
 function updateHud() {
   if (state.mode === 'present') {
     ui.nearest.textContent = PARAM_AUDIENCE ? 'スマホを動かして、周りを見回してみてください' : `プレゼンモード：${PRES_STEPS[pres.step].name}`;
-    ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人　帽子 ${tracks.filter(t => t.hatObj).length}人` : '人物モード OFF';
-    ui.status2.textContent = pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`;
+    ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人　帽子 ${tracks.filter(t => t.hatObj).length}人　指先 ${magic.hands.length}本` : '人物モード OFF';
+    ui.status2.textContent = (pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`) + `　${APP_VERSION}`;
     return;
   }
   if (state.mode === 'ar') {
@@ -383,9 +384,9 @@ function updateHud() {
     const g = state.gps;
     ui.status.textContent = g ? `GPS精度 ±${g.acc.toFixed(0)} m　向き ${state.headingDeg.toFixed(0)}°（補正 ${state.headingOffset >= 0 ? '+' : ''}${state.headingOffset}°）` : 'GPS 待機中';
     const personText = vis.status === 'loading' ? '人物モード準備中…'
-      : vis.enabled ? `人物 ${vis.persons.length}人${vis.lastGesture ? '　最後のジェスチャー ' + (GESTURES[vis.lastGesture]?.emoji || '') : ''}`
+      : vis.enabled ? `人物 ${vis.persons.length}人　指先 ${magic.hands.length}本${vis.lastGesture ? '　最後のジェスチャー ' + (GESTURES[vis.lastGesture]?.emoji || '') : ''}`
       : '人物モード OFF';
-    ui.status2.textContent = `${personText}　向き：${state.orient.source}　データ：${state.dataSource}`;
+    ui.status2.textContent = `${personText}　向き：${state.orient.source}　${APP_VERSION}`;
   } else {
     ui.nearest.textContent = 'PCモード：ドラッグで回転、ホイールで拡大縮小、右ドラッグで移動';
     ui.status.textContent = `原点：${state.data.spots.find(validSpot)?.name ?? '-'}　赤い線が北`;
@@ -953,12 +954,16 @@ function drawMagic(ctx) {
   ctx.save();
   // 指先の光の軌跡と、何周回ったかの目安の輪
   for (const hd of magic.hands) {
-    const recent = hd.trail.filter(p => now - p.t < 500);
+    // 認識している指先に、いつも水色の輪を出す（指先が取れているかの確認用）
+    ctx.globalAlpha = 0.95; ctx.lineWidth = 4; ctx.strokeStyle = '#22d3ee'; ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.arc(hd.x, hd.y, 18, 0, Math.PI * 2); ctx.stroke();
+    const recent = hd.trail.filter(p => now - p.t < 800);
     for (let i = 0; i < recent.length; i++) {
-      const p = recent[i], k = 1 - (now - p.t) / 500;
+      const p = recent[i], k = 1 - (now - p.t) / 800;
       ctx.globalAlpha = k * 0.9;
       ctx.fillStyle = '#fde68a'; ctx.shadowColor = '#facc15'; ctx.shadowBlur = 12;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 3 + k * 5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4 + k * 8, 0, Math.PI * 2); ctx.fill();
+      if (i > 0) { ctx.lineWidth = 3 + k * 4; ctx.strokeStyle = '#fde68a'; ctx.beginPath(); ctx.moveTo(recent[i - 1].x, recent[i - 1].y); ctx.lineTo(p.x, p.y); ctx.stroke(); }
     }
     if (hd.progress > 0.25 && hd.cx != null) {
       ctx.globalAlpha = 0.85; ctx.lineWidth = 5; ctx.strokeStyle = '#c4b5fd'; ctx.shadowColor = '#a78bfa'; ctx.shadowBlur = 15;
@@ -1664,7 +1669,10 @@ renderer.setAnimationLoop(() => {
     state.controls.update();
   }
   if (state.mode) { updateLabels(); animateSpots(); }
-  if (state.mode === 'ar' || state.mode === 'present') { detectPeople(); drawPeopleFx(); renderHats(); }
+  if (state.mode === 'ar' || state.mode === 'present') {
+    detectPeople(); drawPeopleFx(); renderHats();
+    if (state.mode === 'present' && frameCount % 15 === 0) updateHud();   // 人数・指先の数を更新
+  }
   renderer.render(scene, camera);
   frameCount++;
   } catch (e) {
