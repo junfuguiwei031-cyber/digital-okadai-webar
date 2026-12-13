@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>デジタル岡大 ARデモ（実験版）</title>
+<style>
+  :root { --bg: rgba(15, 20, 30, 0.72); --fg: #fff; --accent: #3b82f6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; }
+  #cam { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .panel { background: var(--bg); border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(6px); }
+  #start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px;
+    background: linear-gradient(160deg, #0f172a, #1e3a5f); z-index: 10; }
+  #start .card { max-width: 420px; width: 100%; }
+  #start h1 { font-size: 22px; margin: 0 0 6px; }
+  #start p { font-size: 14px; line-height: 1.6; color: #cbd5e1; margin: 8px 0; }
+  .btn { display: block; width: 100%; border: 0; border-radius: 10px; padding: 14px; font-size: 16px; font-weight: 600;
+    margin-top: 12px; color: #fff; background: var(--accent); cursor: pointer; }
+  .btn.sub { background: #334155; }
+  .btn.small { display: inline-block; width: auto; padding: 8px 10px; font-size: 13px; margin: 4px 4px 0 0; }
+  .warn { color: #fbbf24 !important; }
+  #hud { position: fixed; left: 8px; right: 8px; top: max(8px, env(safe-area-inset-top)); z-index: 5; font-size: 13px; line-height: 1.5; display: none; }
+  #hud .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #nearest { font-size: 16px; font-weight: 700; }
+  #controls { position: fixed; left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 5; display: none; }
+  #list { position: fixed; left: 8px; right: 8px; bottom: 70px; max-height: 45vh; overflow: auto; z-index: 6; display: none; font-size: 13px; }
+  #list table { width: 100%; border-collapse: collapse; }
+  #list td { padding: 4px 2px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+  #perm { position: fixed; inset: 0; z-index: 12; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,0.6); }
+  #perm .card { max-width: 440px; width: 100%; max-height: 92vh; overflow: auto; background: #0f172a; }
+  #perm h2 { font-size: 18px; margin: 0 0 4px; }
+  #perm p { font-size: 13px; color: #cbd5e1; line-height: 1.6; margin: 6px 0; }
+  .prow { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.1); }
+  .prow .icon { font-size: 20px; width: 26px; text-align: center; }
+  .prow .txt { flex: 1; font-size: 14px; }
+  .prow .txt small { display: block; color: #94a3b8; font-size: 12px; }
+  .prow .btn.small { margin: 0; }
+  .help { background: rgba(251,191,36,0.12); border-left: 3px solid #fbbf24; padding: 6px 8px; font-size: 12px; line-height: 1.6; margin: 4px 0 0 34px; color: #fde68a; }
+  .btn:disabled { opacity: 0.4; }
+  #lineBanner { display: none; background: #06c755; color: #fff; border-radius: 10px; padding: 10px; margin: 10px 0; font-size: 13px; }
+  #lineBanner a { color: #fff; font-weight: 700; }
+  #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="view"></canvas>
+
+<div id="start">
+  <div class="card panel">
+    <h1>デジタル岡大 ARデモ（実験版）</h1>
+    <p>スマホのカメラ映像に、登録された地点の目印（立方体）を重ねて表示します。位置はGPS、向きはスマホのコンパスで決めるため、数m〜十数mずれることがあります。</p>
+    <div id="lineBanner">LINEアプリの中のブラウザで開いています。カメラや位置情報が使えないことがあるので、<a id="lineOpen" href="#">Safari／Chromeで開き直す</a>か、右上のメニューから「ブラウザで開く」を選んでください。</div>
+    <p id="secureWarn" class="warn" style="display:none">このページは https で開かれていないため、カメラ・GPSが使えません。スマホで試すときは https のURLで開いてください。</p>
+    <button class="btn" id="btnAR">スマホでARを始める</button>
+    <button class="btn sub" id="btnPC">PCで地点を見る（センサー不要）</button>
+    <p style="font-size:12px">ARを始める前に、カメラ・位置情報などの使用許可をお願いする画面が出ます。データはこの端末の中だけで使われ、どこにも送信されません。</p>
+  </div>
+</div>
+
+<div id="perm">
+  <div class="card panel">
+    <h2>ARを使うための許可</h2>
+    <p>下の項目をそれぞれ「許可する」と、スマホの確認画面が出ます。確認画面では「許可」を選んでください。</p>
+    <div id="permRows"></div>
+    <button class="btn" id="btnPermAll">まとめて許可する</button>
+    <button class="btn" id="btnPermGo" disabled>ARを始める</button>
+    <button class="btn sub" id="btnPermReload" style="display:none">設定を直したので、ページを読み込み直す</button>
+    <button class="btn sub" id="btnPermBack">戻る</button>
+    <p style="font-size:12px">位置情報とカメラの映像はこの端末の中だけで使われ、どこにも送信・保存されません。</p>
+  </div>
+</div>
+
+<div id="hud" class="panel">
+  <div id="nearest" class="row">準備中…</div>
+  <div id="status" class="row"></div>
+  <div id="status2" class="row"></div>
+</div>
+
+<div id="msg" class="panel"></div>
+<div id="err" class="panel" style="position:fixed;left:8px;right:8px;bottom:120px;z-index:9;display:none;font-size:12px;color:#fca5a5;white-space:pre-wrap;max-height:30vh;overflow:auto"></div>
+
+<div id="list" class="panel"></div>
+
+<div id="controls" class="panel">
+  <button class="btn small" id="btnTest">現在地の周りにテスト地点を置く</button>
+  <button class="btn small sub" id="btnRotL">⟲ 向き補正</button>
+  <button class="btn small sub" id="btnRotR">向き補正 ⟳</button>
+  <button class="btn small sub" id="btnList">地点一覧</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ===== エラーを画面に表示（原因調査用）=====
+const errBox = document.getElementById('err');
+const shownErrors = new Set();
+function reportError(where, e) {
+  const text = `[${where}] ${e && e.message ? e.message : e}`;
+  console.error(text, e);
+  if (shownErrors.has(text)) return;
+  shownErrors.add(text);
+  errBox.style.display = 'block';
+  errBox.textContent += (errBox.textContent ? '\n' : '') + text;
+}
+window.addEventListener('error', (ev) => reportError('error', ev.error || ev.message));
+window.addEventListener('unhandledrejection', (ev) => reportError('promise', ev.reason));
+
+// ===== 定数・設定 =====
+const DEG = Math.PI / 180;
+const EARTH_R = 6378137;          // m
+const EYE_HEIGHT = 1.5;           // スマホを構える高さ（m）
+const LABEL_UPDATE_MS = 500;
+const SPOTS_URL = 'spots.json';   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
+
+// spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
+const DEFAULT_DATA = {
+  version: 1, exportedAt: 'embedded',
+  spots: [
+    { id: 'TEST-1', name: 'テスト地点A（原点）', lat: 34.6870000, lng: 133.9220000, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: '' },
+    { id: 'TEST-2', name: 'テスト地点B（北へ50m）', lat: 34.6874492, lng: 133.9220000, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: '' },
+    { id: 'TEST-3', name: 'テスト地点C（東へ100m）', lat: 34.6870000, lng: 133.9230925, anchorType: 'Terrain', altitudeOffset: 0, heading: 0, scale: 1, modelId: 'mdl_marker_cube_v01', label: '' },
+    { id: 'TEST-4', name: 'テスト地点D（未登録モデル）', lat: 34.6867305, lng: 133.9216723, anchorType: 'Terrain', altitudeOffset: 0, heading: 90, scale: 1, modelId: 'mdl_missing_test_v01', label: '' },
+    { id: 'TEST-5', name: 'テスト地点E（高さ5m・2倍）', lat: 34.6871797, lng: 133.9220000, anchorType: 'Rooftop', altitudeOffset: 5, heading: 45, scale: 2, modelId: 'mdl_marker_cube_v01', label: '' }
+  ]
+};
+
+// ===== モデル対応表（モデルID → 見た目を作る関数）=====
+// 後で GLB を読み込むときは、ここに追加する。未登録のIDは赤い立方体になる。
+const MODEL_FACTORIES = {
+  mdl_marker_cube_v01: () => makeMarkerCube(0x3b82f6),
+};
+
+function makeMarkerCube(color) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color, roughness: 0.5 }));
+  body.position.y = 0.5;
+  g.add(body);
+  // 正面（-Z 方向）を示す白い出っ張り
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+  nose.position.set(0, 0.5, -0.65);
+  g.add(nose);
+  return g;
+}
+
+function createModel(spot) {
+  const factory = MODEL_FACTORIES[spot.modelId];
+  if (factory) return factory();
+  console.warn(`[DigitalOkadai] 未登録のモデルID: ${spot.modelId}（${spot.id}）`);
+  return makeMarkerCube(0xef4444);
+}
+
+// ===== 座標変換（Unity版 GeoUtil と同じ簡易計算）=====
+// three.js の座標：+X = 東、-Z = 北、+Y = 上
+function toLocal(lat, lng, origin) {
+  const north = (lat - origin.lat) * DEG * EARTH_R;
+  const east = (lng - origin.lng) * DEG * EARTH_R * Math.cos(origin.lat * DEG);
+  return new THREE.Vector3(east, 0, -north);
+}
+function offsetLatLng(lat, lng, eastM, northM) {
+  return {
+    lat: lat + (northM / EARTH_R) / DEG,
+    lng: lng + (eastM / (EARTH_R * Math.cos(lat * DEG))) / DEG
+  };
+}
+function validSpot(s) {
+  return s && typeof s.lat === 'number' && typeof s.lng === 'number' &&
+    Math.abs(s.lat) <= 90 && Math.abs(s.lng) <= 180 && !(s.lat === 0 && s.lng === 0);
+}
+function normDeg(d) { d = ((d % 360) + 360) % 360; return d > 180 ? d - 360 : d; }
+
+// ===== 画面要素 =====
+const $ = (id) => document.getElementById(id);
+const ui = {
+  start: $('start'), hud: $('hud'), nearest: $('nearest'), status: $('status'), status2: $('status2'),
+  controls: $('controls'), list: $('list'), msg: $('msg'), cam: $('cam'), canvas: $('view')
+};
+if (!window.isSecureContext) $('secureWarn').style.display = 'block';
+
+function showMsg(text, ms = 3000) {
+  ui.msg.textContent = text; ui.msg.style.display = 'block';
+  clearTimeout(showMsg._t);
+  if (ms > 0) showMsg._t = setTimeout(() => ui.msg.style.display = 'none', ms);
+}
+
+// ===== three.js 準備 =====
+const renderer = new THREE.WebGLRenderer({ canvas: ui.canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(30, 60, 20);
+scene.add(sun);
+
+const spotRoot = new THREE.Group();
+scene.add(spotRoot);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ===== ラベル（名前と距離）=====
+function makeLabel() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 128;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, sizeAttenuation: false, depthTest: false, transparent: true }));
+  sprite.scale.set(0.24, 0.06, 1);
+  sprite.renderOrder = 10;
+  sprite.userData = { canvas, tex, text: '' };
+  return sprite;
+}
+function setLabel(sprite, line1, line2) {
+  const text = line1 + '\n' + line2;
+  if (sprite.userData.text === text) return;
+  sprite.userData.text = text;
+  const { canvas, tex } = sprite.userData;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(15,20,30,0.75)';
+  const r = 24, w = canvas.width, h = canvas.height;
+  ctx.beginPath(); ctx.moveTo(r, 0); ctx.arcTo(w, 0, w, h, r); ctx.arcTo(w, h, 0, h, r); ctx.arcTo(0, h, 0, 0, r); ctx.arcTo(0, 0, w, 0, r); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 40px sans-serif'; ctx.fillText(line1, w / 2, 44, w - 30);
+  ctx.font = '32px sans-serif'; ctx.fillStyle = '#cbd5e1'; ctx.fillText(line2, w / 2, 94, w - 30);
+  tex.needsUpdate = true;
+}
+
+// ===== 状態 =====
+const state = {
+  mode: null,          // 'ar' | 'pc'
+  data: null, dataSource: '',
+  origin: null,        // {lat,lng} この地点を three.js の原点にする
+  spots: [],           // {spot, group, model, label, pos}
+  gps: null,           // {lat,lng,acc}
+  userTarget: new THREE.Vector3(), userPos: new THREE.Vector3(), userPosReady: false,
+  orient: { alpha: null, beta: null, gamma: null, compass: null, absolute: false, source: '-' },
+  headingOffset: 0,    // 手動の向き補正（度）
+  headingDeg: 0,
+  lastLabelUpdate: 0,
+  controls: null
+};
+
+// ===== データ読み込み =====
+async function loadData() {
+  try {
+    const res = await fetch(SPOTS_URL, { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+    const json = await res.json();
+    if (!json || !Array.isArray(json.spots)) throw new Error('形式が正しくありません');
+    state.data = json; state.dataSource = `spots.json（${json.exportedAt || '日時不明'}）`;
+  } catch (e) {
+    state.data = DEFAULT_DATA; state.dataSource = '内蔵のテストデータ';
+  }
+}
+
+// ===== 地点を配置 =====
+function buildSpots() {
+  for (const s of state.spots) spotRoot.remove(s.group);
+  state.spots = [];
+  if (!state.origin) return;
+  let skipped = 0;
+  for (const spot of state.data.spots) {
+    if (!validSpot(spot)) { skipped++; continue; }
+    const group = new THREE.Group();
+    const pos = toLocal(spot.lat, spot.lng, state.origin);
+    pos.y = Number(spot.altitudeOffset) || 0;
+    group.position.copy(pos);
+    const model = createModel(spot);
+    model.rotation.y = -(Number(spot.heading) || 0) * DEG;  // 真北=0、時計回り
+    group.add(model);
+    const label = makeLabel();
+    group.add(label);
+    spotRoot.add(group);
+    state.spots.push({ spot, group, model, label, pos, baseScale: Number(spot.scale) > 0 ? Number(spot.scale) : 1 });
+  }
+  updateLabels(true);
+  if (skipped) showMsg(`座標が正しくない地点を ${skipped} 件スキップしました`);
+}
+
+// 遠くの地点でも見えるように、距離に応じて少し大きくする
+function distanceBoost(d) { return state.mode === 'ar' ? Math.max(1, d / 25) : 1; }
+
+function viewerPos() {
+  return state.mode === 'ar' ? state.userPos : camera.position;
+}
+
+function updateLabels(force = false) {
+  const now = performance.now();
+  if (!force && now - state.lastLabelUpdate < LABEL_UPDATE_MS) return;
+  state.lastLabelUpdate = now;
+  const v = viewerPos();
+  for (const s of state.spots) {
+    const dx = s.pos.x - v.x, dz = s.pos.z - v.z;
+    const d = Math.hypot(dx, dz);
+    s.dist = d;
+    s.bearing = (Math.atan2(dx, -dz) / DEG + 360) % 360;
+    const k = s.baseScale * distanceBoost(d);
+    s.model.scale.setScalar(k);
+    s.label.position.set(0, 1.2 * k + 0.8, 0);
+    const distText = state.mode === 'ar' ? `${d.toFixed(0)} m` : s.spot.id;
+    setLabel(s.label, s.spot.name || s.spot.id, distText);
+  }
+  updateHud();
+}
+
+// ===== HUD =====
+function updateHud() {
+  if (state.mode === 'ar') {
+    const near = [...state.spots].sort((a, b) => a.dist - b.dist)[0];
+    if (!state.gps) {
+      ui.nearest.textContent = 'GPSの位置を取得中…（屋外で少し待ってください）';
+    } else if (near) {
+      const rel = normDeg(near.bearing - state.headingDeg);
+      const dir = Math.abs(rel) < 15 ? '正面' : rel > 0 ? `右へ${rel.toFixed(0)}°` : `左へ${(-rel).toFixed(0)}°`;
+      ui.nearest.textContent = `最寄り：${near.spot.name}　${near.dist.toFixed(0)} m・${dir}`;
+    } else {
+      ui.nearest.textContent = '地点がありません。「テスト地点を置く」を押してください';
+    }
+    const g = state.gps;
+    ui.status.textContent = g ? `GPS精度 ±${g.acc.toFixed(0)} m　向き ${state.headingDeg.toFixed(0)}°（補正 ${state.headingOffset >= 0 ? '+' : ''}${state.headingOffset}°）` : 'GPS 待機中';
+    ui.status2.textContent = `向きの取得：${state.orient.source}　データ：${state.dataSource}`;
+  } else {
+    ui.nearest.textContent = 'PCモード：ドラッグで回転、ホイールで拡大縮小、右ドラッグで移動';
+    ui.status.textContent = `原点：${state.data.spots.find(validSpot)?.name ?? '-'}　赤い線が北`;
+    const gl = renderer.getContext();
+    ui.status2.textContent = `データ：${state.dataSource}　地点数：${state.spots.length}　WebGL：${gl && !gl.isContextLost() ? 'OK' : '使えません'}　描画回数：${frameCount}`;
+  }
+}
+
+function renderList() {
+  const rows = [...state.spots].sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0)).map(s => {
+    const d = state.mode === 'ar' ? `${s.dist.toFixed(0)} m` : '';
+    const missing = MODEL_FACTORIES[s.spot.modelId] ? '' : '（未登録モデル）';
+    return `<tr><td>${escapeHtml(s.spot.id)}</td><td>${escapeHtml(s.spot.name || '')}${missing}</td><td style="text-align:right">${d}</td></tr>`;
+  }).join('');
+  ui.list.innerHTML = `<table>${rows || '<tr><td>地点がありません</td></tr>'}</table>`;
+}
+function escapeHtml(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// ===== 端末の向き（AR）=====
+const zee = new THREE.Vector3(0, 0, 1);
+const euler = new THREE.Euler();
+const q0 = new THREE.Quaternion();
+const q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // カメラを背面に向ける補正
+const targetQuat = new THREE.Quaternion();
+
+function onOrientation(e) {
+  if (e.alpha == null && e.webkitCompassHeading == null) return;
+  const o = state.orient;
+  o.alpha = e.alpha; o.beta = e.beta; o.gamma = e.gamma;
+  if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading)) {
+    o.compass = e.webkitCompassHeading; o.source = 'iPhoneのコンパス';
+  } else if (e.type === 'deviceorientationabsolute' || e.absolute) {
+    o.absolute = true; o.source = '方位センサー（絶対）';
+  } else {
+    o.source = '方位センサー（相対：北がずれる可能性あり）';
+  }
+}
+
+function screenAngle() {
+  if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+  return typeof window.orientation === 'number' ? window.orientation : 0;
+}
+
+function updateCameraOrientation() {
+  const o = state.orient;
+  if (o.beta == null) return;
+  // 北を基準にした alpha（反時計回り）。iPhone はコンパス値から求める
+  const alphaWorld = (o.compass != null ? 360 - o.compass : (o.alpha || 0)) + state.headingOffset;
+  euler.set(o.beta * DEG, alphaWorld * DEG, -o.gamma * DEG, 'YXZ');
+  targetQuat.setFromEuler(euler);
+  targetQuat.multiply(q1);
+  targetQuat.multiply(q0.setFromAxisAngle(zee, -screenAngle() * DEG));
+  camera.quaternion.slerp(targetQuat, 0.25);
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  state.headingDeg = (Math.atan2(fwd.x, -fwd.z) / DEG + 360) % 360;
+}
+
+// ===== 使用許可の画面 =====
+const UA = navigator.userAgent;
+const isIOS = /iPhone|iPad|iPod/i.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/i.test(UA);
+const inLine = /\bLine\//i.test(UA);
+// 「動きと方向」の許可が必要なのは iPhone の Safari など（Android の Chrome は不要）
+const needsMotionPermission = isIOS && typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function';
+
+// 状態：unknown（まだ）/ granted（許可）/ denied（拒否）/ error（使えない）/ notneeded（不要）
+const perm = {
+  geo: { status: 'unknown', note: '' },
+  cam: { status: 'unknown', note: '' },
+  motion: { status: needsMotionPermission ? 'unknown' : 'notneeded', note: '' }
+};
+
+const HELP = {
+  geo: {
+    denied: isIOS
+      ? '①「設定」→「プライバシーとセキュリティ」→「位置情報サービス」をオンにし、その中の「Safari Webサイト」を「使用中のみ」、「正確な位置情報」をオンにする。②Safariのアドレスバーの「ぁあ」→「Webサイトの設定」→「位置情報」を「許可」にする。③下のボタンでページを読み込み直す。'
+      : isAndroid
+        ? '①画面の上から下にスワイプして「位置情報」をオンにする。②アドレスバー左のアイコン→「権限」（または「サイトの設定」）→「位置情報」を「許可」にする。③下のボタンでページを読み込み直す。'
+        : 'アドレスバー左の鍵アイコンから「位置情報」を許可し、ページを読み込み直してください。',
+    error: '位置を取得できませんでした。スマホ本体の位置情報（位置情報サービス）がオンか確認し、屋外で試してください。'
+  },
+  cam: {
+    denied: isIOS
+      ? '①Safariのアドレスバーの「ぁあ」→「Webサイトの設定」→「カメラ」を「許可」にする。②「設定」→「Safari」→「カメラ」が「拒否」になっていたら「確認」に戻す。③下のボタンでページを読み込み直す。'
+      : isAndroid
+        ? '①アドレスバー左のアイコン→「権限」（または「サイトの設定」）→「カメラ」を「許可」にする。②「設定」→「アプリ」→「Chrome」→「権限」でカメラが許可されているか確認する。③下のボタンでページを読み込み直す。'
+        : 'アドレスバー左の鍵アイコンから「カメラ」を許可し、ページを読み込み直してください。',
+    error: 'カメラを起動できませんでした。ほかのアプリがカメラを使っていないか確認してください。'
+  },
+  motion: {
+    denied: 'Safariを完全に終了（アプリの切り替え画面で上にスワイプ）してから開き直し、もう一度「許可する」を押してください。',
+    error: '向きセンサーを使えませんでした。'
+  }
+};
+
+const PERM_ITEMS = [
+  { key: 'geo', name: '位置情報', why: '自分のいる場所と、地点までの距離を調べるため' },
+  { key: 'cam', name: 'カメラ', why: 'カメラの映像に目印を重ねるため（映像は保存しません）' },
+  { key: 'motion', name: '動きと方向', why: 'スマホを向けた方向を調べるため（iPhoneのみ）' }
+];
+
+function iconFor(st) {
+  return { granted: '✅', denied: '❌', error: '⚠️', notneeded: '✅', unknown: '⬜', asking: '⏳' }[st] || '⬜';
+}
+
+function renderPerm() {
+  const rows = PERM_ITEMS.map(item => {
+    const p = perm[item.key];
+    if (p.status === 'notneeded' && item.key === 'motion') return '';
+    const label = { granted: '許可済み', denied: '拒否されています', error: '使えません', unknown: '', asking: '確認中…' }[p.status] || '';
+    const showBtn = p.status === 'unknown' || p.status === 'error';
+    const help = (p.status === 'denied' || p.status === 'error') ? `<div class="help">${HELP[item.key][p.status]}${p.note ? '<br>（' + escapeHtml(p.note) + '）' : ''}</div>` : '';
+    return `<div class="prow"><div class="icon">${iconFor(p.status)}</div>
+      <div class="txt">${item.name}<small>${item.why}${label ? '　' + label : ''}</small></div>
+      ${showBtn ? `<button class="btn small" data-perm="${item.key}">${p.status === 'error' ? 'もう一度' : '許可する'}</button>` : ''}</div>${help}`;
+  }).join('');
+  $('permRows').innerHTML = rows;
+  $('permRows').querySelectorAll('button[data-perm]').forEach(b => b.addEventListener('click', () => askPerm(b.dataset.perm)));
+  const ok = (k) => perm[k].status === 'granted' || perm[k].status === 'notneeded';
+  const allOk = ok('geo') && ok('cam') && ok('motion');
+  const anyDenied = ['geo', 'cam', 'motion'].some(k => perm[k].status === 'denied');
+  $('btnPermGo').disabled = !(ok('geo') || ok('cam'));
+  $('btnPermGo').textContent = allOk ? 'ARを始める' : 'このまま始める（一部の機能が使えません）';
+  $('btnPermAll').style.display = allOk ? 'none' : 'block';
+  $('btnPermReload').style.display = anyDenied ? 'block' : 'none';
+}
+
+function askMotion() {
+  // iPhone：ボタンを押した直後に呼ぶ必要がある
+  if (!needsMotionPermission) return Promise.resolve();
+  perm.motion.status = 'asking'; renderPerm();
+  return DeviceOrientationEvent.requestPermission()
+    .then(r => { perm.motion.status = r === 'granted' ? 'granted' : 'denied'; })
+    .catch(e => { perm.motion.status = 'error'; perm.motion.note = e.message; })
+    .finally(renderPerm);
+}
+
+function askGeo() {
+  if (!navigator.geolocation) { perm.geo.status = 'error'; perm.geo.note = 'この端末では位置情報が使えません'; renderPerm(); return Promise.resolve(); }
+  perm.geo.status = 'asking'; renderPerm();
+  return new Promise(resolve => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { perm.geo.status = 'granted'; perm.geo.note = ''; state.firstPosition = pos; renderPerm(); resolve(); },
+      (err) => {
+        if (err.code === 1) perm.geo.status = 'denied';
+        else if (err.code === 3) { perm.geo.status = 'granted'; perm.geo.note = '許可は出ています。位置の取得に時間がかかっています'; }
+        else { perm.geo.status = 'error'; perm.geo.note = err.message; }
+        renderPerm(); resolve();
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
+    );
+  });
+}
+
+async function askCam() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    perm.cam.status = 'error'; perm.cam.note = window.isSecureContext ? 'このブラウザではカメラが使えません' : 'https で開いていないため使えません';
+    renderPerm(); return;
+  }
+  perm.cam.status = 'asking'; renderPerm();
+  try {
+    if (state.stream) state.stream.getTracks().forEach(t => t.stop());
+    state.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    perm.cam.status = 'granted'; perm.cam.note = '';
+  } catch (e) {
+    if (e.name === 'NotAllowedError' || e.name === 'SecurityError') perm.cam.status = 'denied';
+    else { perm.cam.status = 'error'; perm.cam.note = e.name; }
+  }
+  renderPerm();
+}
+
+function askPerm(key) {
+  if (key === 'motion') return askMotion();
+  if (key === 'geo') return askGeo();
+  if (key === 'cam') return askCam();
+}
+
+async function askAll() {
+  // 向きセンサー（iPhone）はボタン直後でないと確認画面が出ないので最初に呼ぶ
+  if (perm.motion.status === 'unknown') await askMotion();
+  if (perm.geo.status === 'unknown' || perm.geo.status === 'error') await askGeo();
+  if (perm.cam.status === 'unknown' || perm.cam.status === 'error') await askCam();
+}
+
+// すでに許可・拒否されているかを先に調べる（対応しているブラウザのみ）
+async function precheckPerm() {
+  if (!navigator.permissions || !navigator.permissions.query) return;
+  for (const [key, name] of [['geo', 'geolocation'], ['cam', 'camera']]) {
+    try {
+      const r = await navigator.permissions.query({ name });
+      if (r.state === 'denied') perm[key].status = 'denied';
+    } catch (e) { /* 対応していないブラウザは無視 */ }
+  }
+}
+
+async function openPerm() {
+  ui.start.style.display = 'none';
+  $('perm').style.display = 'flex';
+  await precheckPerm();
+  renderPerm();
+}
+
+$('btnPermAll').addEventListener('click', askAll);
+$('btnPermReload').addEventListener('click', () => location.reload());
+$('btnPermBack').addEventListener('click', () => { $('perm').style.display = 'none'; ui.start.style.display = 'flex'; });
+$('btnPermGo').addEventListener('click', () => { $('perm').style.display = 'none'; startAR(); });
+
+if (inLine) {
+  $('lineBanner').style.display = 'block';
+  const u = new URL(location.href);
+  u.searchParams.set('openExternalBrowser', '1');
+  $('lineOpen').href = u.toString();
+}
+
+// ===== AR モード開始 =====
+async function startAR() {
+  if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', onOrientation);
+  else window.addEventListener('deviceorientation', onOrientation);
+
+  await loadData();
+  state.mode = 'ar';
+  enterRunning();
+
+  // カメラ（許可画面で取得済みの映像を使う）
+  if (state.stream) {
+    ui.cam.srcObject = state.stream; ui.cam.style.display = 'block';
+    await ui.cam.play().catch(() => {});
+  } else {
+    showMsg('カメラが許可されていないため、背景は単色になります', 5000);
+    scene.background = new THREE.Color(0x223344);
+  }
+
+  // GPS（許可画面で取れた位置があれば先に使う）
+  if (state.firstPosition) onPosition(state.firstPosition);
+  if (!navigator.geolocation || perm.geo.status === 'denied') { showMsg('位置情報が使えないため、地点を表示できません', 6000); return; }
+  navigator.geolocation.watchPosition(onPosition, (err) => {
+    showMsg('位置情報を取得できません：' + err.message, 6000);
+  }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+}
+
+function onPosition(p) {
+  state.gps = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
+  if (!state.origin) {
+    state.origin = { lat: state.gps.lat, lng: state.gps.lng };
+    buildSpots();
+  }
+  state.userTarget.copy(toLocal(state.gps.lat, state.gps.lng, state.origin));
+  if (!state.userPosReady) { state.userPos.copy(state.userTarget); state.userPosReady = true; }
+}
+
+// ===== PC モード開始 =====
+async function startPC() {
+  await loadData();
+  const first = state.data.spots.find(validSpot);
+  if (!first) { showMsg('座標が入っている地点がありません', 0); return; }
+  state.origin = { lat: first.lat, lng: first.lng };
+  scene.background = new THREE.Color(0xbfd4e6);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshStandardMaterial({ color: 0xc9d1c0 }));
+  ground.rotation.x = -Math.PI / 2;
+  scene.add(ground);
+  const grid = new THREE.GridHelper(600, 60, 0x888888, 0xaaaaaa);
+  grid.position.y = 0.01;
+  scene.add(grid);
+  const north = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.05, 20), new THREE.MeshBasicMaterial({ color: 0xdd2222 }));
+  north.position.set(0, 0.05, -10);
+  scene.add(north);
+  camera.position.set(0, 60, 70);
+  state.controls = new OrbitControls(camera, ui.canvas);
+  state.controls.target.set(0, 0, -20);
+  state.controls.update();
+  state.mode = 'pc';
+  $('btnTest').style.display = 'none';
+  $('btnRotL').style.display = 'none';
+  $('btnRotR').style.display = 'none';
+  buildSpots();
+  enterRunning();
+}
+
+function enterRunning() {
+  ui.start.style.display = 'none';
+  ui.hud.style.display = 'block';
+  ui.controls.style.display = 'block';
+  updateHud();
+}
+
+// ===== ボタン =====
+$('btnAR').addEventListener('click', openPerm);
+$('btnPC').addEventListener('click', startPC);
+$('btnRotL').addEventListener('click', () => { state.headingOffset -= 5; updateHud(); });
+$('btnRotR').addEventListener('click', () => { state.headingOffset += 5; updateHud(); });
+$('btnList').addEventListener('click', () => {
+  const open = ui.list.style.display === 'block';
+  if (!open) renderList();
+  ui.list.style.display = open ? 'none' : 'block';
+});
+$('btnTest').addEventListener('click', () => {
+  if (!state.gps) { showMsg('GPSの位置がまだ取れていません'); return; }
+  const { lat, lng } = state.gps;
+  const defs = [
+    { id: 'HERE-N', name: '北に15m', e: 0, n: 15, heading: 180, modelId: 'mdl_marker_cube_v01' },
+    { id: 'HERE-E', name: '東に15m', e: 15, n: 0, heading: 270, modelId: 'mdl_marker_cube_v01' },
+    { id: 'HERE-S', name: '南に15m', e: 0, n: -15, heading: 0, modelId: 'mdl_marker_cube_v01' },
+    { id: 'HERE-W', name: '西に15m（未登録モデル）', e: -15, n: 0, heading: 90, modelId: 'mdl_missing_test_v01' }
+  ];
+  state.data = {
+    version: 1, exportedAt: 'その場で作成',
+    spots: defs.map(d => ({ id: d.id, name: d.name, ...offsetLatLng(lat, lng, d.e, d.n), anchorType: 'Terrain', altitudeOffset: 0, heading: d.heading, scale: 1, modelId: d.modelId, label: '' }))
+  };
+  state.dataSource = '現在地の周りのテスト地点';
+  buildSpots();
+  showMsg('現在地の東西南北15mに地点を置きました。正面（白い出っ張り）はこちらを向いています');
+});
+
+// ===== 描画ループ =====
+let frameCount = 0;
+renderer.setAnimationLoop(() => {
+  try {
+  if (state.mode === 'ar') {
+    updateCameraOrientation();
+    if (state.userPosReady) state.userPos.lerp(state.userTarget, 0.08);
+    camera.position.set(state.userPos.x, EYE_HEIGHT, state.userPos.z);
+  } else if (state.mode === 'pc' && state.controls) {
+    state.controls.update();
+  }
+  if (state.mode) updateLabels();
+  renderer.render(scene, camera);
+  frameCount++;
+  } catch (e) {
+    reportError('描画', e);
+  }
+});
+</script>
+</body>
+</html>
