@@ -55,7 +55,7 @@
   #qrBox { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.85); }
   #qrBox .card { background: #fff; color: #111; border-radius: 16px; padding: 20px; text-align: center; max-width: 90vw; }
   #qrBox canvas { width: min(70vw, 60vh); height: auto; image-rendering: pixelated; }
-  #qrBox p { font-size: 13px; word-break: break-all; margin: 8px 0 0; }
+  #qrBox p { font-size: 13px; word-break: break-all; margin: 8px 0 0; white-space: pre-wrap; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
 </style>
 <script type="importmap">
@@ -154,11 +154,13 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-13-palm3';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-13-sync1';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
-const PARAM_AUDIENCE = params.get('audience') === '1';   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
+const PARAM_AUDIENCE = params.get('audience') === '1';
+const PARAM_ROOM = (params.get('room') || '').replace(/[^a-zA-Z0-9_-]/g, '');   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
 
 // spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
 const DEFAULT_DATA = {
@@ -365,7 +367,9 @@ function updateLabels(force = false) {
 // ===== HUD =====
 function updateHud() {
   if (state.mode === 'present') {
-    ui.nearest.textContent = PARAM_AUDIENCE ? 'スマホを動かして、周りを見回してみてください' : `プレゼンモード：${PRES_STEPS[pres.step].name}`;
+    ui.nearest.textContent = PARAM_AUDIENCE
+      ? (sync.connected ? `発表者と同期中：${PRES_STEPS[pres.step].name}` : 'スマホを動かして、周りを見回してみてください')
+      : `プレゼンモード：${PRES_STEPS[pres.step].name}　${sync.status}`;
     ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人　帽子 ${tracks.filter(t => t.hatObj).length}人　指先 ${magic.hands.length}本` : '人物モード OFF';
     ui.status2.textContent = (pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`) + `　${APP_VERSION}`;
     return;
@@ -1571,6 +1575,7 @@ function goStep(i) {
     presBurst(camera.position.clone().add(new THREE.Vector3(0, 0, 0)), 400, true);
   }
   $('presStep').textContent = `${s + 1} / ${PRES_STEPS.length}　${PRES_STEPS[s].name}`;
+  if (!PARAM_AUDIENCE) syncBroadcast();   // 参加者のスマホにも同じ段階を伝える
   updateHud();
 }
 
@@ -1641,7 +1646,15 @@ async function startPresent() {
     scene.background = new THREE.Color(0x1e293b);
   }
   goStep(0);
-  if (PARAM_AUDIENCE) { setTimeout(() => goStep(1), 600); setTimeout(() => goStep(2), 1800); }
+  if (PARAM_AUDIENCE) {
+    if (PARAM_ROOM) {
+      syncJoin(PARAM_ROOM);
+      // 4秒たっても発表者につながらなければ、自分で見られるように自動で進める
+      setTimeout(() => { if (!sync.connected) { goStep(1); setTimeout(() => { if (!sync.connected) goStep(2); }, 1200); } }, 4000);
+    } else { setTimeout(() => goStep(1), 600); setTimeout(() => goStep(2), 1800); }
+  } else {
+    syncHost();
+  }
 }
 
 $('btnNext').addEventListener('click', () => goStep(pres.step + 1));
@@ -1656,12 +1669,93 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'q' || e.key === 'Q') showQR();
 });
 
+// ===== 発表者と参加者の同期（PeerJS）=====
+// 発表者（Surface）が「部屋」を開き、参加者のスマホがそこにつながる。発表者が段階を進めると全員に伝わる
+// 部屋の番号はこの端末に保存するので毎回同じ＝QRコードを前もってスライドに貼っておける
+const sync = { peer: null, conns: [], conn: null, connected: false, status: '同期：準備中', retry: null };
+
+function presenterRoomId() {
+  if (PARAM_ROOM && !PARAM_AUDIENCE) return PARAM_ROOM;
+  let id = null;
+  try { id = localStorage.getItem('dokadai-room'); } catch (e) { /* 保存できない環境 */ }
+  if (!id) {
+    id = 'dokadai-' + Math.random().toString(36).slice(2, 10);
+    try { localStorage.setItem('dokadai-room', id); } catch (e) { /* 保存できない環境 */ }
+  }
+  return id;
+}
+
+async function loadPeer() { if (!window.Peer) await loadScript(PEER_LIB); }
+
+function setSyncStatus(text) { sync.status = text; updateHud(); }
+
+// 発表者：部屋を開く
+async function syncHost() {
+  try { await loadPeer(); } catch (e) { setSyncStatus('同期：使えません（読み込み失敗）'); return; }
+  const id = presenterRoomId();
+  const open = () => {
+    if (sync.peer) { try { sync.peer.destroy(); } catch (e) { /* 無視 */ } }
+    const peer = new window.Peer(id);
+    sync.peer = peer;
+    setSyncStatus('同期：部屋を準備中…');
+    peer.on('open', () => setSyncStatus(`同期：接続 ${sync.conns.length}人`));
+    peer.on('connection', (conn) => {
+      conn.on('open', () => {
+        sync.conns.push(conn);
+        conn.send({ type: 'step', step: pres.step });   // 今の段階をすぐ伝える
+        setSyncStatus(`同期：接続 ${sync.conns.length}人`);
+      });
+      const drop = () => { sync.conns = sync.conns.filter(c => c !== conn); setSyncStatus(`同期：接続 ${sync.conns.length}人`); };
+      conn.on('close', drop); conn.on('error', drop);
+    });
+    peer.on('disconnected', () => { setSyncStatus('同期：再接続中…'); try { peer.reconnect(); } catch (e) { /* 無視 */ } });
+    peer.on('error', (err) => {
+      // 読み込み直した直後は、前の部屋がサーバーに残っていて同じ番号が使えないことがある → 少し待ってやり直す
+      if (err.type === 'unavailable-id' || err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error') {
+        setSyncStatus('同期：部屋を開き直し中…');
+        clearTimeout(sync.retry); sync.retry = setTimeout(open, 3000);
+      } else {
+        setSyncStatus(`同期：エラー（${err.type}）`);
+      }
+    });
+  };
+  open();
+}
+
+function syncBroadcast() {
+  for (const c of sync.conns) { try { if (c.open) c.send({ type: 'step', step: pres.step }); } catch (e) { /* 無視 */ } }
+}
+
+// 参加者：発表者の部屋につながる（受け取るだけ）
+async function syncJoin(room) {
+  try { await loadPeer(); } catch (e) { return; }
+  const peer = new window.Peer();
+  sync.peer = peer;
+  const connect = () => {
+    const conn = peer.connect(room, { reliable: true });
+    sync.conn = conn;
+    conn.on('open', () => { sync.connected = true; updateHud(); });
+    conn.on('data', (msg) => {
+      if (msg && msg.type === 'step' && Number.isInteger(msg.step)) { sync.connected = true; if (msg.step !== pres.step) goStep(msg.step); else updateHud(); }
+    });
+    const lost = () => { sync.connected = false; updateHud(); clearTimeout(sync.retry); sync.retry = setTimeout(connect, 3000); };
+    conn.on('close', lost); conn.on('error', lost);
+  };
+  peer.on('open', connect);
+  peer.on('error', (err) => {
+    // 発表者の部屋がまだ開いていない（peer-unavailable）などは、少し待ってつなぎ直す
+    sync.connected = false; updateHud();
+    clearTimeout(sync.retry); sync.retry = setTimeout(() => { if (peer.open) connect(); else try { peer.reconnect(); } catch (e) { /* 無視 */ } }, 3000);
+  });
+}
+
 // 参加用QRコード（聞いている人がスマホで開くURL）
 function audienceUrl() {
   const u = new URL(location.href);
   u.search = '';
   u.searchParams.set('mode', 'present');
   u.searchParams.set('audience', '1');
+  u.searchParams.set('room', presenterRoomId());
   u.searchParams.set('openExternalBrowser', '1');
   return u.toString();
 }
@@ -1678,7 +1772,7 @@ async function showQR() {
     const ctx = cv.getContext('2d');
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = '#000';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect(margin + c * cell, margin + r * cell, cell, cell);
-    $('qrUrl').textContent = url;
+    $('qrUrl').textContent = `${url}\n部屋：${presenterRoomId()}（この端末では毎回同じ番号。スライドに貼ったQRはそのまま使えます）`;
     $('qrBox').style.display = 'flex';
   } catch (e) { reportError('QRコード', e); }
 }
