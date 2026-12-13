@@ -154,7 +154,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-13-sync2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-13-sync3';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -521,7 +521,7 @@ async function loadVision(enableAfter = true) {
     vis.status = 'on';
     loadHats();   // 帽子のモデルも準備しておく
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
-    vis.enabled = enableAfter || (state.mode === 'present' && pres.step >= 3 && !PARAM_AUDIENCE);
+    vis.enabled = enableAfter || (state.mode === 'present' && pres.step >= 3);
     if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
   } catch (e) {
     vis.status = 'error';
@@ -1566,7 +1566,8 @@ function goStep(i) {
   const s = pres.step;
   setVisible(pres.title, s >= 1);
   pres.items.forEach((it, k) => setVisible(it, s >= 2, s >= 2 && prev < 2 ? k * 0.35 : 0));
-  if (s >= 3 && !PARAM_AUDIENCE) {
+  if (s >= 3 && prev < 3) showMsg('人物モード：チョキ✌️で帽子、手を開くと水晶、指でぐるぐる円を描くと魔法', 4000);
+  if (s >= 3) {   // 参加者のスマホでも人物モードを動かす
     if (!vis.pose && vis.status !== 'loading') loadVision(true);
     else if (vis.pose) { vis.enabled = true; updatePersonButtons(); }
   } else if (s < 3 && vis.enabled) {
@@ -1644,7 +1645,7 @@ async function startPresent() {
   if (state.stream) {
     ui.cam.srcObject = state.stream; ui.cam.style.display = 'block';
     await ui.cam.play().catch(() => {});
-    if (!PARAM_AUDIENCE) loadVision(false);   // 人物モードは裏で先に準備しておく
+    loadVision(false);   // 人物モードは裏で先に準備しておく（参加者のスマホも同じ）
   } else {
     scene.background = new THREE.Color(0x1e293b);
   }
