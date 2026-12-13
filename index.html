@@ -154,9 +154,10 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-13-sync1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-13-sync2';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
-const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用
+const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
+const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
 const PARAM_AUDIENCE = params.get('audience') === '1';
@@ -368,7 +369,9 @@ function updateLabels(force = false) {
 function updateHud() {
   if (state.mode === 'present') {
     ui.nearest.textContent = PARAM_AUDIENCE
-      ? (sync.connected ? `発表者と同期中：${PRES_STEPS[pres.step].name}` : 'スマホを動かして、周りを見回してみてください')
+      ? (sync.connected ? `発表者と同期中（${sync.via || '接続'}）：${PRES_STEPS[pres.step].name}`
+        : !PARAM_ROOM ? 'スマホを動かして、周りを見回してみてください（このQRには部屋の番号がないため同期しません）'
+        : sync.relayConnected ? `発表者の合図を待っています…（部屋 ${PARAM_ROOM}）` : `発表者を探しています…（部屋 ${PARAM_ROOM}）`)
       : `プレゼンモード：${PRES_STEPS[pres.step].name}　${sync.status}`;
     ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人　帽子 ${tracks.filter(t => t.hatObj).length}人　指先 ${magic.hands.length}本` : '人物モード OFF';
     ui.status2.textContent = (pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`) + `　${APP_VERSION}`;
@@ -1672,7 +1675,8 @@ window.addEventListener('keydown', (e) => {
 // ===== 発表者と参加者の同期（PeerJS）=====
 // 発表者（Surface）が「部屋」を開き、参加者のスマホがそこにつながる。発表者が段階を進めると全員に伝わる
 // 部屋の番号はこの端末に保存するので毎回同じ＝QRコードを前もってスライドに貼っておける
-const sync = { peer: null, conns: [], conn: null, connected: false, status: '同期：準備中', retry: null };
+const sync = { peer: null, conns: [], conn: null, connected: false, status: '同期：準備中', retry: null,
+  relayOk: null, relayConnected: false, lastTs: 0, es: null, via: '' };
 
 function presenterRoomId() {
   if (PARAM_ROOM && !PARAM_AUDIENCE) return PARAM_ROOM;
@@ -1685,9 +1689,14 @@ function presenterRoomId() {
   return id;
 }
 
-async function loadPeer() { if (!window.Peer) await loadScript(PEER_LIB); }
+async function loadPeer() { if (!window.Peer) await loadScript(PEER_LIB); if (!window.Peer && window.peerjs && window.peerjs.Peer) window.Peer = window.peerjs.Peer; }
 
-function setSyncStatus(text) { sync.status = text; updateHud(); }
+function setSyncStatus(text) { sync.peerText = text; refreshSyncStatus(); }
+function refreshSyncStatus() {
+  const relay = sync.relayOk === null ? '中継：待機' : sync.relayOk ? '中継：送信OK' : '中継：送信失敗';
+  sync.status = `${sync.peerText || '同期：準備中'}／${relay}`;
+  updateHud();
+}
 
 // 発表者：部屋を開く
 async function syncHost() {
@@ -1702,7 +1711,7 @@ async function syncHost() {
     peer.on('connection', (conn) => {
       conn.on('open', () => {
         sync.conns.push(conn);
-        conn.send({ type: 'step', step: pres.step });   // 今の段階をすぐ伝える
+        conn.send({ type: 'step', step: pres.step, ts: Date.now() });   // 今の段階をすぐ伝える
         setSyncStatus(`同期：接続 ${sync.conns.length}人`);
       });
       const drop = () => { sync.conns = sync.conns.filter(c => c !== conn); setSyncStatus(`同期：接続 ${sync.conns.length}人`); };
@@ -1723,11 +1732,51 @@ async function syncHost() {
 }
 
 function syncBroadcast() {
-  for (const c of sync.conns) { try { if (c.open) c.send({ type: 'step', step: pres.step }); } catch (e) { /* 無視 */ } }
+  const msg = { type: 'step', step: pres.step, ts: Date.now() };
+  for (const c of sync.conns) { try { if (c.open) c.send(msg); } catch (e) { /* 無視 */ } }
+  relayPublish(msg);
+}
+
+// Web経由の中継（ntfy.sh）：段階が変わったときだけ送る
+async function relayPublish(msg) {
+  try {
+    const res = await fetch(`${RELAY_URL}/${presenterRoomId()}`, { method: 'POST', body: JSON.stringify(msg) });
+    sync.relayOk = res.ok;
+  } catch (e) { sync.relayOk = false; }
+  refreshSyncStatus();
+}
+
+// 参加者：受け取った段階を反映する（直接・中継のどちらから届いても、新しいものだけ使う）
+function applySyncMessage(msg, via) {
+  if (!msg || msg.type !== 'step' || !Number.isInteger(msg.step)) return;
+  if (msg.ts && msg.ts < sync.lastTs) return;
+  if (msg.ts) sync.lastTs = msg.ts;
+  sync.connected = true; sync.via = via;
+  if (msg.step !== pres.step) goStep(msg.step); else updateHud();
+}
+
+function relaySubscribe(room) {
+  // ①最後に送られた段階を取りにいく（途中参加でも今の段階に合わせる）
+  fetch(`${RELAY_URL}/${room}/json?poll=1&since=latest`).then(r => r.text()).then(text => {
+    const lines = text.trim().split('\n').filter(Boolean);
+    const last = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
+    if (last && last.message) applySyncMessage(JSON.parse(last.message), '中継');
+  }).catch(() => { /* 取れなくても②で待つ */ });
+  // ②これから送られる段階を待ち受ける（切れても自動でつなぎ直す）
+  try {
+    const es = new EventSource(`${RELAY_URL}/${room}/sse`);
+    sync.es = es;
+    es.onopen = () => { sync.relayConnected = true; updateHud(); };
+    es.onmessage = (ev) => {
+      try { const m = JSON.parse(ev.data); if (m.event === 'message' && m.message) applySyncMessage(JSON.parse(m.message), '中継'); } catch (e) { /* 形式違いは無視 */ }
+    };
+    es.onerror = () => { sync.relayConnected = false; updateHud(); };
+  } catch (e) { /* EventSourceが使えない環境 */ }
 }
 
 // 参加者：発表者の部屋につながる（受け取るだけ）
 async function syncJoin(room) {
+  relaySubscribe(room);   // Web経由の中継（こちらが届きやすい）
   try { await loadPeer(); } catch (e) { return; }
   const peer = new window.Peer();
   sync.peer = peer;
@@ -1735,9 +1784,7 @@ async function syncJoin(room) {
     const conn = peer.connect(room, { reliable: true });
     sync.conn = conn;
     conn.on('open', () => { sync.connected = true; updateHud(); });
-    conn.on('data', (msg) => {
-      if (msg && msg.type === 'step' && Number.isInteger(msg.step)) { sync.connected = true; if (msg.step !== pres.step) goStep(msg.step); else updateHud(); }
-    });
+    conn.on('data', (msg) => applySyncMessage(msg, '直接'));
     const lost = () => { sync.connected = false; updateHud(); clearTimeout(sync.retry); sync.retry = setTimeout(connect, 3000); };
     conn.on('close', lost); conn.on('error', lost);
   };
