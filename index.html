@@ -154,7 +154,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-13-palm2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-13-palm3';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
@@ -481,7 +481,7 @@ const GESTURES = {
   Open_Palm: { emoji: '✋', label: 'パー：手のひらに水晶', perHand: true },
   // チョキ・グーは「した人」に帽子をかぶせる／外す（下の帽子の処理で扱う）
   Victory: { emoji: '✌️', label: 'チョキ：帽子をかぶせる', perPerson: true },
-  Closed_Fist: { emoji: '✊', label: 'グー：帽子を外す', perPerson: true },
+  Closed_Fist: { emoji: '✊', label: 'グー（1.5秒）：帽子を外す', perPerson: true },
   Thumb_Up: { emoji: '👍', label: 'グッド：最寄りの案内を表示', run: () => {
     if (state.mode === 'present') { presBurst(pres.title.obj.getWorldPosition(new THREE.Vector3()), 120); return; }
     const near = [...state.spots].sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9))[0];
@@ -515,7 +515,7 @@ async function loadVision(enableAfter = true) {
     loadHats();   // 帽子のモデルも準備しておく
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
     vis.enabled = enableAfter || (state.mode === 'present' && pres.step >= 3 && !PARAM_AUDIENCE);
-    if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子、グー✊で外す、パー✋で手のひらに水晶。人差し指でぐるぐる円を描くと魔法', 4000);
+    if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
   } catch (e) {
     vis.status = 'error';
     reportError('人物モード', e);
@@ -644,16 +644,13 @@ function runGesture(ts) {
   hands.forEach((lm, i) => {
     const top = r.gestures && r.gestures[i] && r.gestures[i][0];
     const name = top && top.score > 0.6 ? top.categoryName : 'None';
-    const palm = updatePalm(lm, name, seenPalms);
+    const owner = nearestTrackForHand(lm[0]);   // この手の持ち主
+    // サンタ帽をかぶっている人の手は、グー以外ならいつでも水晶を出す
+    const santa = !!(owner && owner.hatObj && !owner.removing && owner.hatDef && owner.hatDef.id === 'mdl_prop_hat_santa_v01');
+    updatePalm(lm, name, seenPalms, santa);
     if (name === 'Open_Palm') return;   // パーは手のひらの水晶だけ（水晶の出し入れは指の伸び具合で判定）
-    // 水晶を出していた手を握ったときは、帽子を外すグーとして扱わない
-    if (name === 'Closed_Fist' && palm && performance.now() - palm.lastOpenAt < 1200) return;
-    if (GESTURES[name] && GESTURES[name].perPerson) {
-      const t = nearestTrackForHand(lm[0]);
-      if (t) personGesture(t, name, lm[9]);
-    } else if (!global) {
-      global = { name, pos: lm[9] };
-    }
+    if (owner) personGesture(owner, name, lm[9]);   // チョキ・グー（長押し）の帽子の処理
+    if (!(GESTURES[name] && GESTURES[name].perPerson) && !global) global = { name, pos: lm[9] };
   });
   forgetPalms(seenPalms);
   vis.handPos = global ? global.pos : null;
@@ -779,14 +776,19 @@ function nearestTrackForHand(wrist) {
 }
 
 function personGesture(t, name, handPos) {
-  if (name === t.streak.name) t.streak.n++; else t.streak = { name, n: 1 };
   const now = performance.now();
-  if (t.streak.n !== 2 || now - t.lastToggle < 1200) return;   // 2回続けて同じなら発動
-  if (name === 'Victory') { t.lastToggle = now; putHat(t); }
-  else if (name === 'Closed_Fist' && t.hatObj && !t.removing) { t.lastToggle = now; removeHat(t); }
-  else return;
-  vis.lastGesture = name; vis.lastGestureAt = now; vis.handPos = handPos;
-  showMsg(`${GESTURES[name].emoji} ${GESTURES[name].label}`, 1200);
+  if (name === t.streak.name) t.streak.n++; else t.streak = { name, n: 1, since: now, done: false };
+  let fired = null;
+  if (name === 'Victory' && t.streak.n === 2 && now - t.lastToggle > 1200) {
+    // チョキ：2回続けて認識したら帽子をかぶせる（かぶっていれば別の帽子に替える）
+    t.lastToggle = now; putHat(t); fired = name;
+  } else if (name === 'Closed_Fist' && t.hatObj && !t.removing && !t.streak.done && now - t.streak.since > 1500) {
+    // グー：1.5秒続けたら帽子を外す（短いグーは手のひらの水晶を消すだけ）
+    t.streak.done = true; t.lastToggle = now; removeHat(t); fired = name;
+  }
+  if (!fired) return;
+  vis.lastGesture = fired; vis.lastGestureAt = now; vis.handPos = handPos;
+  showMsg(`${GESTURES[fired].emoji} ${GESTURES[fired].label}`, 1200);
   updateHud();
 }
 
@@ -928,7 +930,7 @@ function handShape(lm) {
   return { extended, sizeVideo };
 }
 
-function updatePalm(lm, name, seen) {
+function updatePalm(lm, name, seen, santa = false) {
   const vr = videoRect(); if (!vr || !lm[0] || !lm[20]) return null;
   // 手全体（21点すべて）の中心
   let cx = 0, cy = 0;
@@ -936,7 +938,10 @@ function updatePalm(lm, name, seen) {
   cx /= 21; cy /= 21;
   const shape = handShape(lm);
   const size = Math.max(20, shape.sizeVideo * (vr.w / (ui.cam.videoWidth || vr.w)));   // 画面のピクセルに換算
-  const open = shape.extended >= 4, closed = shape.extended <= 1;
+  const fist = name === 'Closed_Fist' || shape.extended === 0;
+  // ふつう：手を開いたら出す・閉じたら消す ／ サンタ帽の人：グー以外なら出す・グーのときだけ消す
+  const open = santa ? !fist : shape.extended >= 4;
+  const closed = santa ? fist : shape.extended <= 1;
   const now = performance.now();
   let pm = null, bd = 220;
   for (const p of palms) { if (seen.has(p)) continue; const d = Math.hypot(p.cx - cx, p.cy - cy); if (d < bd) { bd = d; pm = p; } }
