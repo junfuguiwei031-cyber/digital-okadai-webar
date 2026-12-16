@@ -56,6 +56,7 @@
   #qrBox .card { background: #fff; color: #111; border-radius: 16px; padding: 20px; text-align: center; max-width: 90vw; }
   #qrBox canvas { width: min(70vw, 60vh); height: auto; image-rendering: pixelated; }
   #qrBox p { font-size: 13px; word-break: break-all; margin: 8px 0 0; white-space: pre-wrap; }
+  #btnXR { position: fixed; right: 10px; bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); z-index: 7; display: none; width: auto; margin: 0; padding: 12px 16px; background: #0ea5e9; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
 </style>
 <script type="importmap">
@@ -109,6 +110,7 @@
 <div id="list" class="panel"></div>
 <div id="presBar"><button class="btn sub" id="btnPrev">◀ 戻る</button><button class="btn" id="btnNext">次へ ▶</button><button class="btn sub" id="btnCenter">正面に戻す</button><button class="btn sub" id="btnQR">QR</button></div>
 <div id="presStep" class="panel"></div>
+<button class="btn" id="btnXR">🥽 ゴーグルで見る</button>
 <div id="qrBox"><div class="card"><div style="font-weight:700;font-size:18px">スマホで参加しよう</div><canvas id="qrCanvas"></canvas><p id="qrUrl"></p><p style="color:#555">（画面をタップで閉じる）</p></div></div>
 <div id="info" class="panel"><button class="close" id="infoClose">×</button><div id="infoBody"></div></div>
 
@@ -154,7 +156,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-13-sync3';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-16-xr1';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -521,8 +523,9 @@ async function loadVision(enableAfter = true) {
     vis.status = 'on';
     loadHats();   // 帽子のモデルも準備しておく
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
-    vis.enabled = enableAfter || (state.mode === 'present' && pres.step >= 3);
-    if (enableAfter) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
+    // （手のひらにAR・VRを出す段階でも、手の認識を使う）
+    vis.enabled = state.mode === 'present' ? !!(pres.step >= ST.PERSON || palmModeFor(pres.step)) : enableAfter;
+    if (enableAfter && vis.enabled && !vis.palmMode && !renderer.xr.isPresenting) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
   } catch (e) {
     vis.status = 'error';
     reportError('人物モード', e);
@@ -645,6 +648,16 @@ function runGesture(ts) {
   const r = vis.gesture.recognizeForVideo(ui.cam, ts);
   const hands = r.landmarks || [];
   if (hands.length) vis.lastHandsAt = performance.now();
+  if (vis.palmMode) {
+    // AR・VRの文字を出す段階：グー以外の手には文字を乗せる（帽子・魔法・ほかのジェスチャーは使わない）
+    const seen = new Set();
+    hands.forEach((lm, i) => {
+      const top = r.gestures && r.gestures[i] && r.gestures[i][0];
+      updatePalm(lm, top && top.score > 0.6 ? top.categoryName : 'None', seen, true);
+    });
+    forgetPalms(seen);
+    return;
+  }
   trackFingertips(hands, performance.now());
   let global = null;   // 人を特定しないジェスチャー（パー・グッド）
   const seenPalms = new Set();
@@ -921,6 +934,61 @@ function makePalmObject() {
   return g;
 }
 
+// ===== 「ARとは」の段階で手のひらに乗せる文字（AR・VR）=====
+const ARVR_STYLE = {
+  AR: { sub: '拡張現実', c1: '#22d3ee', c2: '#4ade80' },
+  VR: { sub: '仮想現実', c1: '#a78bfa', c2: '#f472b6' }
+};
+const arvrTextures = {};
+function arvrTexture(kind) {
+  if (arvrTextures[kind]) return arvrTextures[kind];
+  const st = ARVR_STYLE[kind];
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 512;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 512, 512); g.addColorStop(0, st.c1); g.addColorStop(1, st.c2);
+  ctx.fillStyle = 'rgba(15,23,42,0.62)';
+  ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(16, 16, 480, 480, 56); else ctx.rect(16, 16, 480, 480); ctx.fill();
+  ctx.strokeStyle = g; ctx.lineWidth = 10; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = g; ctx.shadowColor = st.c1; ctx.shadowBlur = 24;
+  ctx.font = 'bold 190px sans-serif'; ctx.fillText(kind, 256, 150);
+  ctx.shadowBlur = 0; ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 54px sans-serif'; ctx.fillText(st.sub, 256, 270);
+  // 記号：AR＝現実の枠の中に立方体が浮かぶ、VR＝ゴーグル
+  ctx.strokeStyle = g; ctx.lineWidth = 9; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (kind === 'AR') {
+    const fx = 166, fy = 330, fw = 180, fh = 130, L = 30;   // カメラの枠の四隅
+    ctx.beginPath();
+    ctx.moveTo(fx, fy + L); ctx.lineTo(fx, fy); ctx.lineTo(fx + L, fy);
+    ctx.moveTo(fx + fw - L, fy); ctx.lineTo(fx + fw, fy); ctx.lineTo(fx + fw, fy + L);
+    ctx.moveTo(fx + fw, fy + fh - L); ctx.lineTo(fx + fw, fy + fh); ctx.lineTo(fx + fw - L, fy + fh);
+    ctx.moveTo(fx + L, fy + fh); ctx.lineTo(fx, fy + fh); ctx.lineTo(fx, fy + fh - L);
+    ctx.stroke();
+    const cx = 256, cy = 398, s = 34;   // 立方体（見下ろした形）
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - s); ctx.lineTo(cx + s, cy - s / 2); ctx.lineTo(cx, cy); ctx.lineTo(cx - s, cy - s / 2); ctx.closePath();
+    ctx.moveTo(cx - s, cy - s / 2); ctx.lineTo(cx - s, cy + s / 2); ctx.lineTo(cx, cy + s); ctx.lineTo(cx + s, cy + s / 2); ctx.lineTo(cx + s, cy - s / 2);
+    ctx.moveTo(cx, cy); ctx.lineTo(cx, cy + s);
+    ctx.stroke();
+  } else {
+    ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(146, 345, 220, 100, 40); else ctx.rect(146, 345, 220, 100); ctx.stroke();
+    ctx.beginPath(); ctx.arc(206, 395, 26, 0, Math.PI * 2); ctx.moveTo(332, 395); ctx.arc(306, 395, 26, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(146, 380); ctx.lineTo(112, 372); ctx.moveTo(366, 380); ctx.lineTo(400, 372); ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  arvrTextures[kind] = tex;
+  return tex;
+}
+// スマホ用：画面のピクセル座標で置く板（大きさ1）
+function makeArVrPalmObject(kind) {
+  const g = new THREE.Group();
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ map: arvrTexture(kind), transparent: true, depthTest: false, depthWrite: false }));
+  g.add(plate);
+  return g;
+}
+
 // 手の骨格（21点）から、手全体の中心（画面の座標）・大きさ・開いているかを求めて、手ごとの状態を更新する
 // 「パー」の判定には頼らず、指が伸びているかを立体の位置（奥行きzを含む）で調べるので、掌を上に向けても判定できる
 function handShape(lm) {
@@ -964,9 +1032,24 @@ function updatePalm(lm, name, seen, santa = false) {
   }
   return pm;
 }
+// AR・VRの文字を出す段階で、どの手に何を出すかを決める
+// 画面の左にある手にAR、右にある手にVR（手が1つなら、画面の左半分ならAR・右半分ならVR）。'ar'の段階ではVRは出さない
+function assignPalmKinds() {
+  if (!vis.palmMode) { for (const p of palms) p.want = 'crystal'; return; }
+  const now = performance.now();
+  const live = palms.filter(p => now - p.lastSeen < 500).sort((a, b) => a.cx - b.cx);
+  for (const p of palms) p.want = null;
+  if (live.length >= 2) { live[0].want = 'AR'; live[live.length - 1].want = 'VR'; }
+  else if (live.length === 1) live[0].want = live[0].cx < window.innerWidth / 2 ? 'AR' : 'VR';
+  if (vis.palmMode === 'ar') for (const p of palms) if (p.want === 'VR') p.want = null;
+}
+
 function spawnPalm(pm) {
+  assignPalmKinds();
+  if (!pm.want) return;   // この手には何も出さない（ARだけの段階のVR側の手など）
   if (pm.obj) hatScene.remove(pm.obj);
-  pm.obj = makePalmObject();
+  pm.kind = pm.want;
+  pm.obj = pm.kind === 'crystal' ? makePalmObject() : makeArVrPalmObject(pm.kind);
   pm.appearAt = performance.now() / 1000; pm.removing = false; pm.smooth = null;
   hatScene.add(pm.obj);
   vis.lastGesture = 'Open_Palm'; vis.lastGestureAt = performance.now();
@@ -986,8 +1069,20 @@ function clearPalms() { for (const p of palms) if (p.obj) hatScene.remove(p.obj)
 
 function renderPalms() {
   const t = performance.now() / 1000;
+  assignPalmKinds();
   for (const p of palms) {
     if (!p.obj) continue;
+    // 出すもの（AR・VR）が変わった手：出さなくなったら消し、別の文字になったら差し替える
+    if (p.want !== p.kind) {
+      if (!p.want) { if (!p.removing) { p.removing = true; p.removeAt = t; } }
+      else {
+        hatScene.remove(p.obj);
+        p.kind = p.want;
+        p.obj = p.kind === 'crystal' ? makePalmObject() : makeArVrPalmObject(p.kind);
+        p.appearAt = t; p.removing = false;
+        hatScene.add(p.obj);
+      }
+    }
     // 手のひらの少し上（画面の上方向）に浮かべる
     // 手全体の中心から、少しだけ上（画面の上方向）に浮かべる。掌を上に向けたときは掌の上に乗って見える
     const target = { x: p.cx, y: p.cy - p.size * 0.55, s: p.size * 0.9 };
@@ -1000,9 +1095,15 @@ function renderPalms() {
     }
     const bob = Math.sin(t * 3) * p.smooth.s * 0.08;
     p.obj.position.set(p.smooth.x, -(p.smooth.y + bob), 200);
-    p.obj.scale.setScalar(Math.max(0.001, p.smooth.s * k));
-    p.obj.userData.crystal.rotation.y = t * 2.2;
-    p.obj.userData.ring.rotation.z = t * 1.5;
+    if (p.kind === 'crystal') {
+      p.obj.scale.setScalar(Math.max(0.001, p.smooth.s * k));
+      p.obj.userData.crystal.rotation.y = t * 2.2;
+      p.obj.userData.ring.rotation.z = t * 1.5;
+    } else {   // AR・VRの文字の板（手より少し大きめ・少し上に）
+      p.obj.position.y += p.smooth.s * 0.35;
+      p.obj.scale.setScalar(Math.max(0.001, p.smooth.s * 1.5 * k));
+      p.obj.rotation.z = Math.sin(t * 1.6) * 0.06;
+    }
   }
 }
 
@@ -1160,7 +1261,8 @@ function detectPeople() {
     const hatOn = tracks.some(t => t.hatObj);
     const handsActive = now - vis.lastHandsAt < 800;
     let seq;
-    if (handsActive && hatOn) seq = ['g', 'p', 'g', vis.face ? 'f' : 'p'];
+    if (vis.palmMode) seq = ['g'];   // 手のひらにAR・VRを出す段階は、手だけを認識する
+    else if (handsActive && hatOn) seq = ['g', 'p', 'g', vis.face ? 'f' : 'p'];
     else if (handsActive) seq = ['g', 'p', 'g'];
     else if (hatOn) seq = ['p', vis.face ? 'f' : 'p', 'p', 'g'];
     else seq = ['p', 'g'];
@@ -1448,10 +1550,16 @@ const pres = {
 const PRES_STEPS = [
   { name: 'スタンバイ（カメラ映像のみ）' },
   { name: 'タイトルが現れる' },
+  { name: 'ARとは①（両手のひらにAR・VR）' },
+  { name: 'ARとは②（VRが消えてARだけ残る）' },
   { name: 'オブジェクトが周りに出現' },
   { name: '人物モード（チョキで帽子・グーで外す・パーで水晶・指ぐるぐるで魔法）' },
   { name: 'フィナーレ' }
 ];
+// 段階の番号（段階を足すときはここと PRES_STEPS をそろえて直す）
+const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, OBJECTS: 4, PERSON: 5, FINALE: 6 };
+// その段階で手のひらに出すもの：'arvr'＝左の手にAR・右の手にVR、'ar'＝ARだけ、null＝水晶（人物モード）
+function palmModeFor(s) { return s === ST.ARVR ? 'arvr' : s === ST.ARONLY ? 'ar' : null; }
 const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
 
 function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return x >= 1 ? 1 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
@@ -1510,6 +1618,7 @@ function buildPresentation() {
   pres.root.add(pts);
   pres.particles = { pts, geo, N, life: new Float32Array(N), vel: new Float32Array(N * 3), next: 0 };
   for (let i = 0; i < N; i++) geo.attributes.position.array[i * 3 + 1] = -9999;
+  buildArVrLabels();
 }
 
 function presBurst(worldPos, count = 60, confetti = false) {
@@ -1564,16 +1673,23 @@ function goStep(i) {
   const prev = pres.step;
   pres.step = Math.max(0, Math.min(PRES_STEPS.length - 1, i));
   const s = pres.step;
-  setVisible(pres.title, s >= 1);
-  pres.items.forEach((it, k) => setVisible(it, s >= 2, s >= 2 && prev < 2 ? k * 0.35 : 0));
-  if (s >= 3 && prev < 3) showMsg('人物モード：チョキ✌️で帽子、手を開くと水晶、指でぐるぐる円を描くと魔法', 4000);
-  if (s >= 3) {   // 参加者のスマホでも人物モードを動かす
+  setVisible(pres.title, s >= ST.TITLE && !palmModeFor(s));   // 「ARとは」の段階はAR・VRの文字が主役なのでタイトルを隠す
+  pres.items.forEach((it, k) => setVisible(it, s >= ST.OBJECTS, s >= ST.OBJECTS && prev < ST.OBJECTS ? k * 0.35 : 0));
+  const inXR = renderer.xr.isPresenting;
+  if (s >= ST.PERSON && prev < ST.PERSON && !inXR) showMsg('人物モード：チョキ✌️で帽子、手を開くと水晶、指でぐるぐる円を描くと魔法', 4000);
+  if (s === ST.ARVR && prev !== ST.ARVR && !inXR) showMsg('手のひらを開いてカメラに映すと、AR・VRの文字が乗ります', 4000);
+  // 手のひらに出すもの（AR・VRの文字か、水晶か）が変わるときは、出ているものをいったん片付ける
+  const newPalmMode = palmModeFor(s);
+  if ((newPalmMode === null) !== (vis.palmMode == null)) clearPalms();
+  vis.palmMode = newPalmMode;
+  if (newPalmMode) { clearHats(); magic.hands = []; }
+  if (s >= ST.PERSON || newPalmMode) {   // 参加者のスマホでも人物モード（手の認識）を動かす
     if (!vis.pose && vis.status !== 'loading') loadVision(true);
     else if (vis.pose) { vis.enabled = true; updatePersonButtons(); }
-  } else if (s < 3 && vis.enabled) {
+  } else if (vis.enabled) {
     vis.enabled = false; vis.persons = []; vis.hasMask = false; clearHats(); clearPalms(); updatePersonButtons();
   }
-  if (s === 4 && prev !== 4) {
+  if (s === ST.FINALE && prev !== ST.FINALE) {
     anim.rainbowUntil = performance.now() + 8000; anim.spinBoostUntil = performance.now() / 1000 + 8;
     bounceAll();
     presBurst(camera.position.clone().add(new THREE.Vector3(0, 0, 0)), 400, true);
@@ -1587,9 +1703,14 @@ function updatePresentation() {
   const now = performance.now() / 1000;
   const dt = Math.min(0.05, now - (pres.lastT || now)); pres.lastT = now;
   // 最初に向きが取れたら、そのときの方向を正面にする
-  if (state.orient.beta != null && !pres.gotOrientation) { pres.gotOrientation = true; pres.firstOrientAt = now; }
-  if (!pres.centered && pres.gotOrientation && now - pres.firstOrientAt > 0.8) recenter();  // 向きが落ち着いてから正面を決める
-  if (!pres.gotOrientation && !pres.dragLook && now - pres.startedAt > 1.5) { pres.dragLook = true; updateHud(); }
+  if (renderer.xr.isPresenting) {
+    // ゴーグル：表示を始めて少ししたら、そのとき向いている方向を正面にする
+    if (!pres.centered && xr.frames > 10) recenter();
+  } else {
+    if (state.orient.beta != null && !pres.gotOrientation) { pres.gotOrientation = true; pres.firstOrientAt = now; }
+    if (!pres.centered && pres.gotOrientation && now - pres.firstOrientAt > 0.8) recenter();  // 向きが落ち着いてから正面を決める
+    if (!pres.gotOrientation && !pres.dragLook && now - pres.startedAt > 1.5) { pres.dragLook = true; updateHud(); }
+  }
   const rainbow = performance.now() < anim.rainbowUntil;
   const spin = now < anim.spinBoostUntil ? 4 : 0.8;
   // タイトル
@@ -1616,8 +1737,162 @@ function updatePresentation() {
       else o.material.color.copy(o.userData.baseColor);
     });
   }
+  updateArVr(dt, now);
   updateParticles(dt);
 }
+
+// ===== 「ARとは」の段階のAR・VRの文字（空間に浮かべる板）=====
+// ゴーグル：手が見えていれば手のひらの上に乗る。見えなければ正面の左右に浮かぶ
+// スマホ：手のひらの文字は画面に重ねて出す（renderPalms）。手のひらに出ていない文字だけ正面の左右に浮かべる
+const arvr = { labels: {} };
+function buildArVrLabels() {
+  for (const kind of ['AR', 'VR']) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: arvrTexture(kind), transparent: true, depthTest: false, depthWrite: false }));
+    sp.renderOrder = 10; sp.visible = false; sp.scale.setScalar(0.001);
+    scene.add(sp);
+    arvr.labels[kind] = { sprite: sp, k: 0, wanted: false, ready: false, onHand: false };
+  }
+}
+
+// ゴーグルの手（WebXRのハンドトラッキング）から、手のひらの中心と、手のひらから外へ向かう向きを求める
+// 関節の向きは「-Y＝手のひらから外へ垂直、-Z＝指先の方向」と決められている
+function xrPalms() {
+  const out = [];
+  for (const hand of xr.hands) {
+    const j = hand.joints || {};
+    const w = j['wrist'], m = j['middle-finger-metacarpal'], mp = j['middle-finger-phalanx-proximal'];
+    if (!hand.visible || !w || !m || !mp || !w.visible || !m.visible || !mp.visible) continue;
+    const center = w.getWorldPosition(new THREE.Vector3()).lerp(mp.getWorldPosition(new THREE.Vector3()), 0.5);
+    const normal = new THREE.Vector3(0, -1, 0).applyQuaternion(m.getWorldQuaternion(new THREE.Quaternion()));
+    const side = camera.worldToLocal(center.clone()).x;   // かぶっている人から見て左（マイナス）か右か
+    out.push({ center, normal, side });
+  }
+  return out.sort((a, b) => a.side - b.side);
+}
+
+function updateArVr(dt, now) {
+  if (!arvr.labels.AR) return;
+  const s = pres.step, inXR = renderer.xr.isPresenting;
+  const hands = {};
+  if (inXR) {
+    const ps = xrPalms();
+    if (ps.length >= 2) { hands.AR = ps[0]; hands.VR = ps[ps.length - 1]; }
+    else if (ps.length === 1) hands[ps[0].side < 0 ? 'AR' : 'VR'] = ps[0];
+  }
+  for (const kind of ['AR', 'VR']) {
+    const L = arvr.labels[kind];
+    let want = kind === 'AR' ? (s === ST.ARVR || s === ST.ARONLY) : s === ST.ARVR;
+    // スマホでその文字が手のひらに出ているときは、浮かべる方は隠す
+    if (!inXR && want && palms.some(p => p.obj && !p.removing && p.kind === kind)) want = false;
+    // VRが消えるとき（ARだけの段階に進んだとき）は、はじけて消える
+    if (L.wanted && !want && kind === 'VR' && s === ST.ARONLY && L.k > 0.5) presBurst(L.sprite.position.clone(), 90);
+    L.wanted = want;
+    L.k = want ? Math.min(1, L.k + dt * 3) : Math.max(0, L.k - dt * 4);
+    L.sprite.visible = L.k > 0.001;
+    if (!L.sprite.visible) { L.ready = false; continue; }
+    const H = hands[kind];
+    let target, size;
+    if (H) {   // 手のひらから10cm浮かせる
+      target = H.center.clone().addScaledVector(H.normal, 0.1);
+      target.y += 0.012 * Math.sin(now * 3 + (kind === 'AR' ? 0 : 1.5));
+      size = 0.13;
+    } else {   // 正面の左右に浮かべる（ゴーグルは近め・小さめ）
+      const x = kind === 'AR' ? -1 : 1;
+      target = pres.root.localToWorld(inXR ? new THREE.Vector3(0.3 * x, -0.12, -1.1) : new THREE.Vector3(0.55 * x, -0.05, -2.2));
+      target.y += 0.03 * Math.sin(now * 1.5 + (kind === 'AR' ? 0 : 1.5));
+      size = inXR ? 0.24 : 0.5;
+    }
+    if (!L.ready || L.onHand !== !!H) { if (!L.ready) L.sprite.position.copy(target); L.ready = true; L.onHand = !!H; }
+    L.sprite.position.lerp(target, H ? 0.5 : 0.12);
+    L.sprite.scale.setScalar(Math.max(0.001, size * easeOutBack(L.k)));
+  }
+}
+
+// ===== Meta Quest などのゴーグル（WebXR の immersive-ar：現実の映像の上に3Dを重ねる）=====
+// QR から参加者として開き、「ゴーグルで見る」を押すとゴーグルの表示に切り替わる。段階は発表者と同期する
+// ゴーグルではカメラの映像をプログラムで読めないので、人物モード（帽子・水晶・魔法）は動かない
+const xr = { supported: false, session: null, prevBg: null, hands: [], panel: null, frames: 0, ready: false };
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local');   // 始めたときの頭の位置が原点（スマホのプレゼンモードと同じ置き方になる）
+
+async function checkXR() {
+  try { xr.supported = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-ar')); } catch (e) { xr.supported = false; }
+  updateXRButton();
+}
+function updateXRButton() {
+  $('btnXR').style.display = xr.supported && state.mode === 'present' && !xr.session ? 'block' : 'none';
+}
+
+function ensureXRObjects() {
+  if (xr.ready) return;
+  xr.ready = true;
+  for (let i = 0; i < 2; i++) { const hand = renderer.xr.getHand(i); scene.add(hand); xr.hands.push(hand); }
+  // 状態表示の板（視線の少し下についてくる）
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 200;
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.082),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+  panel.renderOrder = 20; panel.visible = false;
+  scene.add(panel);
+  xr.panel = { mesh: panel, cv, tex, placed: false };
+}
+
+function drawXRPanel() {
+  const P = xr.panel; if (!P) return;
+  const ctx = P.cv.getContext('2d');
+  ctx.clearRect(0, 0, 1024, 200);
+  ctx.fillStyle = 'rgba(15,23,42,0.6)';
+  ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(4, 4, 1016, 192, 28); else ctx.rect(4, 4, 1016, 192); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 44px sans-serif'; ctx.textBaseline = 'middle';
+  ctx.fillText(`${pres.step + 1} / ${PRES_STEPS.length}　${PRES_STEPS[pres.step].name}`.slice(0, 30), 28, 58);
+  const syncText = PARAM_AUDIENCE
+    ? (sync.connected ? `発表者と同期中（${sync.via || '接続'}）` : PARAM_ROOM ? '発表者を探しています…' : '部屋の番号がないため同期しません')
+    : sync.status;
+  const nHands = xrPalms().length;
+  ctx.font = '34px sans-serif'; ctx.fillStyle = '#cbd5e1';
+  ctx.fillText(`${syncText}　手 ${nHands}本　${APP_VERSION}`.slice(0, 48), 28, 142);
+  P.tex.needsUpdate = true;
+}
+
+function updateXR() {
+  xr.frames++;
+  if (xr.frames % 20 === 1) drawXRPanel();
+  // 状態表示の板：顔の向き（水平）の少し下・前に、ゆっくりついてくる
+  const P = xr.panel; if (!P) return;
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); fwd.y = 0;
+  if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+  fwd.normalize();
+  const target = camera.position.clone().addScaledVector(fwd, 0.75); target.y -= 0.32;
+  if (!P.placed) { P.mesh.position.copy(target); P.placed = true; } else P.mesh.position.lerp(target, 0.04);
+  P.mesh.lookAt(camera.position);
+}
+
+async function enterXR() {
+  if (xr.session || !navigator.xr) return;
+  ensureXRObjects();   // 手の準備は、表示を始める前にしておく（手が見つかった合図を受け取るため）
+  try {
+    const session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['hand-tracking'] });
+    xr.session = session;
+    session.addEventListener('end', onXREnd);
+    xr.prevBg = scene.background; scene.background = null;   // 背景を透明にして、現実の映像を見せる
+    pres.centered = false; xr.frames = 0; xr.panel.placed = false;
+    await renderer.xr.setSession(session);
+    xr.panel.mesh.visible = true;
+    updateXRButton();
+  } catch (e) {
+    xr.session = null;
+    reportError('ゴーグル表示', e);
+    showMsg('ゴーグルの表示を始められませんでした：' + (e && e.message ? e.message : e), 6000);
+  }
+}
+function onXREnd() {
+  xr.session = null;
+  scene.background = xr.prevBg;
+  if (xr.panel) xr.panel.mesh.visible = false;
+  camera.quaternion.identity(); pres.yaw = 0; pres.pitch = 0; pres.centered = false;
+  updateXRButton(); updateHud();
+}
+$('btnXR').addEventListener('click', enterXR);
 
 // センサーがない端末用：ドラッグで見回す
 const drag = { on: false, x: 0, y: 0 };
@@ -1650,12 +1925,13 @@ async function startPresent() {
     scene.background = new THREE.Color(0x1e293b);
   }
   goStep(0);
+  checkXR();   // ゴーグル（Questなど）で開いたときだけ「ゴーグルで見る」ボタンを出す
   if (PARAM_AUDIENCE) {
     if (PARAM_ROOM) {
       syncJoin(PARAM_ROOM);
       // 4秒たっても発表者につながらなければ、自分で見られるように自動で進める
-      setTimeout(() => { if (!sync.connected) { goStep(1); setTimeout(() => { if (!sync.connected) goStep(2); }, 1200); } }, 4000);
-    } else { setTimeout(() => goStep(1), 600); setTimeout(() => goStep(2), 1800); }
+      setTimeout(() => { if (!sync.connected) { goStep(ST.TITLE); setTimeout(() => { if (!sync.connected) goStep(ST.OBJECTS); }, 1200); } }, 4000);
+    } else { setTimeout(() => goStep(ST.TITLE), 600); setTimeout(() => goStep(ST.OBJECTS), 1800); }
   } else {
     syncHost();
   }
@@ -1933,10 +2209,14 @@ $('btnTest').addEventListener('click', () => {
 let frameCount = 0;
 renderer.setAnimationLoop(() => {
   try {
+  const inXR = renderer.xr.isPresenting;   // ゴーグルの表示中は、頭の動きが自動でカメラに反映される
   if (state.mode === 'present') {
-    if (!pres.dragLook) updateCameraOrientation();
-    camera.position.set(0, 0, 0);
+    if (!inXR) {
+      if (!pres.dragLook) updateCameraOrientation();
+      camera.position.set(0, 0, 0);
+    }
     updatePresentation();
+    if (inXR) updateXR();
   } else if (state.mode === 'ar') {
     updateCameraOrientation();
     if (state.userPosReady) state.userPos.lerp(state.userTarget, 0.08);
@@ -1945,7 +2225,7 @@ renderer.setAnimationLoop(() => {
     state.controls.update();
   }
   if (state.mode) { updateLabels(); animateSpots(); }
-  if (state.mode === 'ar' || state.mode === 'present') {
+  if ((state.mode === 'ar' || state.mode === 'present') && !inXR) {
     detectPeople(); drawPeopleFx(); renderHats();
     if (state.mode === 'present' && frameCount % 15 === 0) updateHud();   // 人数・指先の数を更新
   }
