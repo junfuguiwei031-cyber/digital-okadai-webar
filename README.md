@@ -5,7 +5,7 @@
 
 ## ファイル
 - `index.html`：アプリ本体（1ファイル。three.js はインターネットから読み込む）
-- `models/`：3Dモデル（GLB）。帽子2つ（`mdl_prop_hat_santa_v01.glb`、`mdl_prop_hat_fisherman_v01.glb`）。漁師帽はテクスチャを1024pxに縮小済み
+- `models/`：3Dモデル（GLB）。帽子2つ（`mdl_prop_hat_santa_v01.glb`、`mdl_prop_hat_fisherman_v01.glb`）。漁師帽はテクスチャを1024pxに縮小済み。マスコットとキャンパス模型は下の「3Dモデルと出典」を参照（まだ画面には出していない）
 - `spots.json`：地点データ（Unity版と同じ形式。置かない場合は内蔵のテストデータを使う）
 
 ## まずPCで動作確認
@@ -85,3 +85,16 @@
 
 ## 見た目を増やすとき
 `index.html` の `MODEL_FACTORIES` に、モデルIDと見た目を作る関数を追加する。GLBモデルは three.js の GLTFLoader で読み込める。
+
+## 3Dモデルと出典
+単位はメートル、底面の中心が原点、上が +Y（glTF の標準）。圧縮（Draco・meshopt）は使っていない。
+
+| ファイル | 中身 | 大きさ | 出典・作者 |
+| --- | --- | --- | --- |
+| `models/mdl_chara_mascot_v01.glb` | サークルのマスコット「桃陰」。高さ0.6m、約5万面、2.6MB | 0.37 × 0.28 × 0.60m | 原画：伊久柊吾（やん）。作者とサークルの了承を得て、画像生成AIで全身に描き直した1枚から TRELLIS.2（ComfyUI）で3D化し、Blenderで軽量化 |
+| `models/mdl_map_tsushima_campus_v01.glb` | 岡山大学 津島キャンパスの縮小模型（1/1000）。土台つき、約5.1万三角形、6.2MB | 1.35 × 0.96 × 0.06m | 建物の形：© OpenStreetMap contributors（ODbL）。航空写真：出典「国土地理院ウェブサイト」（地理院タイル（空中写真）を加工して作成）。Blenderで範囲の切り出し・縮小・土台の追加 |
+
+- キャンパス模型には、主な建物の位置の印（空のノード。名前は extras の `label_ja` に入っている）がある：
+  `spot_agri_bldg1`（農学部1号館）、`spot_pharm_bldg1`（薬学部1号館）、`spot_eng_bldg1`（工学部1号館）、`spot_muscat_union`（マスカットユニオン）、`spot_eng_lab_bldg`（実験研究棟）、`spot_gened_a`（一般教育棟A棟）。
+  文字はモデルに入れず、Web版のコードで印の位置に出す。
+- 画面にキャンパス模型を出すときは、出典（© OpenStreetMap contributors、国土地理院）を画面のどこかに表示する。
