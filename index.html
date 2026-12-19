@@ -173,7 +173,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-qr1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-sync1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -507,7 +507,7 @@ function updateHud() {
     ui.nearest.textContent = PARAM_AUDIENCE
       ? (sync.connected ? `発表者と同期中（${sync.via || '接続'}）：${PRES_STEPS[pres.step].name}`
         : !PARAM_ROOM ? 'スマホを動かして、周りを見回してみてください（このQRには部屋の番号がないため同期しません）'
-        : sync.relayConnected ? `発表者の合図を待っています…（部屋 ${PARAM_ROOM}）` : `発表者を探しています…（部屋 ${PARAM_ROOM}）`)
+        : `${sync.why || '発表者を探しています…'}（部屋 ${PARAM_ROOM}）`)
       : `プレゼンモード：${PRES_STEPS[pres.step].name}　${sync.status}`;
     ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人　帽子 ${tracks.filter(t => t.hatObj).length}人　指先 ${magic.hands.length}本` : '人物モード OFF';
     ui.status2.textContent = (pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`) + `　${APP_VERSION}`;
@@ -3021,10 +3021,8 @@ async function startPresent() {
   checkXR();   // ゴーグル（Questなど）で開いたときだけ「ゴーグルで見る」ボタンを出す
   if (PARAM_AUDIENCE) {
     if (PARAM_ROOM) {
-      syncJoin(PARAM_ROOM);
-      // 4秒たっても発表者につながらなければ、自分で見られるように自動で進める
-      setTimeout(() => { if (!sync.connected) { goStep(ST.TITLE); setTimeout(() => { if (!sync.connected) goStep(ST.OBJECTS); }, TITLE_SCENE.time.total * 1000); } }, 4000);
-    } else { setTimeout(() => goStep(ST.TITLE), 4000); setTimeout(() => goStep(ST.OBJECTS), 4000 + TITLE_SCENE.time.total * 1000); }
+      syncJoin(PARAM_ROOM);   // つながるまではスタンバイで待つ（発表者と違う演出を勝手に出さない）
+    } else setTimeout(() => goStep(ST.TITLE), 4000);   // 部屋の番号がないQR：タイトルの演出だけを見せる
   } else {
     syncHost();
   }
@@ -3047,7 +3045,7 @@ window.addEventListener('keydown', (e) => {
 // 発表者（Surface）が「部屋」を開き、参加者のスマホがそこにつながる。発表者が段階を進めると全員に伝わる
 // 部屋の番号はこの端末に保存するので毎回同じ＝QRコードを前もってスライドに貼っておける
 const sync = { peer: null, conns: [], conn: null, connected: false, status: '同期：準備中', retry: null,
-  relayOk: null, relayConnected: false, lastTs: 0, es: null, via: '' };
+  relayOk: null, why: '', relayConnected: false, lastTs: 0, es: null, via: '' };
 
 function presenterRoomId() {
   if (PARAM_ROOM && !PARAM_AUDIENCE) return PARAM_ROOM;
@@ -3188,12 +3186,16 @@ async function syncJoin(room) {
     sync.conn = conn;
     conn.on('open', () => { sync.connected = true; updateHud(); });
     conn.on('data', (msg) => applySyncMessage(msg, '直接'));
-    const lost = () => { sync.connected = false; updateHud(); clearTimeout(sync.retry); sync.retry = setTimeout(connect, 3000); };
-    conn.on('close', lost); conn.on('error', lost);
+    const lost = (err) => {
+      if (err && err.type === 'negotiation-failed') sync.why = '発表者は見つかりましたが、このWi-Fiでは直接つながりません。やり直し中…';
+      sync.connected = false; updateHud(); clearTimeout(sync.retry); sync.retry = setTimeout(connect, 3000);
+    };
+    conn.on('close', () => lost()); conn.on('error', lost);
   };
   peer.on('open', connect);
   peer.on('error', (err) => {
     // 発表者の部屋がまだ開いていない（peer-unavailable）などは、少し待ってつなぎ直す
+    sync.why = err.type === 'peer-unavailable' ? '発表者の部屋がまだ開いていません。待っています…' : '同期の受付につながりません。やり直し中…';
     sync.connected = false; updateHud();
     clearTimeout(sync.retry); sync.retry = setTimeout(() => { if (peer.open) connect(); else try { peer.reconnect(); } catch (e) { /* 無視 */ } }, 3000);
   });
