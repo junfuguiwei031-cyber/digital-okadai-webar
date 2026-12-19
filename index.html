@@ -173,11 +173,14 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-qr1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-relay2';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
-const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
+// 発表者と参加者の同期用の中継（Firebase Realtime Database）。直接つながらないWi-Fiでも、ふつうのWeb通信で届く
+// 送るのは、段階の番号・時刻・帽子の名前だけ。空のときは中継を使わない。書き込みのルールは firebase/database.rules.json
+const RELAY_DB_URL = 'https://digital-okadai-default-rtdb.asia-southeast1.firebasedatabase.app';
+const RELAY = { beatSec: 20, staleSec: 90 };   // beatSec：今の段階を送り直す間隔（秒）、staleSec：これより古い合図は、前回の発表の残りとみなして使わない
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
 const PARAM_AUDIENCE = params.get('audience') === '1';
@@ -507,7 +510,7 @@ function updateHud() {
     ui.nearest.textContent = PARAM_AUDIENCE
       ? (sync.connected ? `発表者と同期中（${sync.via || '接続'}）：${PRES_STEPS[pres.step].name}`
         : !PARAM_ROOM ? 'スマホを動かして、周りを見回してみてください（このQRには部屋の番号がないため同期しません）'
-        : sync.relayConnected ? `発表者の合図を待っています…（部屋 ${PARAM_ROOM}）` : `発表者を探しています…（部屋 ${PARAM_ROOM}）`)
+        : `${sync.why || '発表者を探しています…'}（部屋 ${PARAM_ROOM}）`)
       : `プレゼンモード：${PRES_STEPS[pres.step].name}　${sync.status}`;
     ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人　帽子 ${tracks.filter(t => t.hatObj).length}人　指先 ${magic.hands.length}本` : '人物モード OFF';
     ui.status2.textContent = (pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`) + `　${APP_VERSION}`;
@@ -3021,10 +3024,8 @@ async function startPresent() {
   checkXR();   // ゴーグル（Questなど）で開いたときだけ「ゴーグルで見る」ボタンを出す
   if (PARAM_AUDIENCE) {
     if (PARAM_ROOM) {
-      syncJoin(PARAM_ROOM);
-      // 4秒たっても発表者につながらなければ、自分で見られるように自動で進める
-      setTimeout(() => { if (!sync.connected) { goStep(ST.TITLE); setTimeout(() => { if (!sync.connected) goStep(ST.OBJECTS); }, TITLE_SCENE.time.total * 1000); } }, 4000);
-    } else { setTimeout(() => goStep(ST.TITLE), 4000); setTimeout(() => goStep(ST.OBJECTS), 4000 + TITLE_SCENE.time.total * 1000); }
+      syncJoin(PARAM_ROOM);   // つながるまではスタンバイで待つ（発表者と違う演出を勝手に出さない）
+    } else setTimeout(() => goStep(ST.TITLE), 4000);   // 部屋の番号がないQR：タイトルの演出だけを見せる
   } else {
     syncHost();
   }
@@ -3047,7 +3048,9 @@ window.addEventListener('keydown', (e) => {
 // 発表者（Surface）が「部屋」を開き、参加者のスマホがそこにつながる。発表者が段階を進めると全員に伝わる
 // 部屋の番号はこの端末に保存するので毎回同じ＝QRコードを前もってスライドに貼っておける
 const sync = { peer: null, conns: [], conn: null, connected: false, status: '同期：準備中', retry: null,
-  relayOk: null, relayConnected: false, lastTs: 0, es: null, via: '' };
+  relayOk: null, why: '', relayConnected: false, relaySeen: false, direct: false, lastTs: 0, sentTs: 0, es: null, via: '' };
+// 直接か中継の、どちらかで発表者の合図を受け取れていれば「同期中」
+function refreshConnected() { sync.connected = sync.direct || (sync.relayConnected && sync.relaySeen); updateHud(); }
 
 function presenterRoomId() {
   if (PARAM_ROOM && !PARAM_AUDIENCE) return PARAM_ROOM;
@@ -3064,7 +3067,7 @@ async function loadPeer() { if (!window.Peer) await loadScript(PEER_LIB); if (!w
 
 function setSyncStatus(text) { sync.peerText = text; refreshSyncStatus(); }
 function refreshSyncStatus() {
-  const relay = sync.relayOk === null ? '中継：待機' : sync.relayOk ? '中継：送信OK' : '中継：送信失敗';
+  const relay = !RELAY_DB_URL ? '中継：未設定' : sync.relayOk === null ? '中継：待機' : sync.relayOk ? '中継：送信OK' : '中継：送信失敗';
   sync.status = `${sync.peerText || '同期：準備中'}／${relay}`;
   updateHud();
 }
@@ -3103,7 +3106,7 @@ async function syncHost() {
 }
 
 // 段階の合図。ts：送った時刻、stepAt：その段階が始まった時刻（古い版の端末は stepAt を読まないので、そのまま動く）
-function stepMessage() { return { type: 'step', step: pres.step, ts: Date.now(), stepAt: pres.stepAt, hat: hatShow.id }; }   // hat：代表者の帽子（古い版の端末は読まない）
+function stepMessage() { return { type: 'step', step: pres.step, ts: sync.sentTs = Math.max(Date.now(), sync.sentTs + 1), stepAt: pres.stepAt, hat: hatShow.id }; }   // hat：代表者の帽子（古い版の端末は読まない）
 function syncDirect(msg) { for (const c of sync.conns) { try { if (c.open) c.send(msg); } catch (e) { /* 無視 */ } } }
 function syncBroadcast() {
   const msg = stepMessage();
@@ -3111,35 +3114,60 @@ function syncBroadcast() {
   relayPublish(msg);
 }
 
-// Web経由の中継（ntfy.sh）：段階が変わったときだけ送る
+// 中継へ書き込む。書けるのは、部屋の鍵を持つ発表者の端末だけ（鍵は、読み取れない場所に一緒に送って照らし合わせる）
+function roomKey(room) {
+  const name = 'dokadai-key-' + room;
+  let key = null;
+  try { key = localStorage.getItem(name); } catch (e) { /* 保存できない環境 */ }
+  if (!key) {
+    key = sync.key || [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem(name, key); } catch (e) { /* 保存できない環境 */ }
+  }
+  return sync.key = key;
+}
+// 1つずつ順番に送る。送っている間に段階が変わったら、最後の1つだけを続けて送る
+const relayOut = { busy: false, next: null, retry: null };
 async function relayPublish(msg) {
-  try {
-    const res = await fetch(`${RELAY_URL}/${presenterRoomId()}`, { method: 'POST', body: JSON.stringify(msg) });
-    sync.relayOk = res.ok;
-  } catch (e) { sync.relayOk = false; }
+  if (!RELAY_DB_URL) return;
+  relayOut.next = msg;
+  if (relayOut.busy) return;
+  relayOut.busy = true; clearTimeout(relayOut.retry);
+  while (relayOut.next) {
+    const m = relayOut.next; relayOut.next = null;
+    const room = presenterRoomId(), key = roomKey(room), stop = new AbortController(), timer = setTimeout(() => stop.abort(), 8000);
+    try {
+      const res = await fetch(`${RELAY_DB_URL}/.json?print=silent`, { method: 'PATCH', signal: stop.signal,
+        body: JSON.stringify({ [`rooms/${room}`]: m, [`owner/${room}`]: key, [`auth/${room}/${key}`]: m.ts }) });
+      sync.relayOk = res.ok;
+    } catch (e) { sync.relayOk = false; }
+    clearTimeout(timer);
+  }
+  relayOut.busy = false;
+  if (!sync.relayOk) relayOut.retry = setTimeout(() => relayPublish(stepMessage()), 3000);   // 届かなかったら、今の段階を送り直す
   refreshSyncStatus();
 }
+// 途中から来た人や、電波が切れた人のために、今の段階をときどき送り直す
+setInterval(() => { if (!PARAM_AUDIENCE && state.mode === 'present' && DEBUG_TITLE == null) relayPublish(stepMessage()); }, RELAY.beatSec * 1000);
 
 // 合図を受け取ったとき、その段階が始まってから何秒たっているかを求める
-// live：今送られたばかりの合図か。sentSec：中継のサーバーが受け取った時刻（保存されていた合図のとき）
-function elapsedOf(msg, live, sentSec) {
+// live：今送られたばかりの合図か（false は、中継に残っていた合図）
+function elapsedOf(msg, live) {
   if (!Number.isFinite(msg.stepAt) || !Number.isFinite(msg.ts)) return 0;   // 古い版の合図：受け取った瞬間を0秒にする
   const before = Math.max(0, (msg.ts - msg.stepAt) / 1000);   // 送る時点でたっていた秒数（発表者の時計だけで計算するので、ずれない）
   const late = (Date.now() - msg.ts) / 1000;                  // 届くまでの秒数（端末の時計どうしのずれを含む）
   if (live) return before + (late >= 0 && late <= 2 ? late : 0);   // 2秒を超えるときは時計のずれとみなして足さない
-  // 保存されていた合図（途中参加）：この端末の時計がずれていれば、中継のサーバーの時計で計算する
-  if (sync.clockOff != null && Math.abs(sync.clockOff) > 2 && sentSec) return before + Math.max(0, Date.now() / 1000 + sync.clockOff - sentSec);
   return late >= -2 ? before + Math.max(0, late) : before;
 }
 
 // 参加者：受け取った段階を反映する（直接・中継のどちらから届いても、新しいものだけ使う）
-function applySyncMessage(msg, via, live = true, sentSec = 0) {
+function applySyncMessage(msg, via, live = true) {
   if (!msg || msg.type !== 'step' || !Number.isInteger(msg.step)) return;
   if (msg.ts && msg.ts < sync.lastTs) return;
   const again = msg.ts && msg.ts === sync.lastTs;   // 同じ合図が、もう一方の経路からも届いた
   if (msg.ts) sync.lastTs = msg.ts;
+  if (via === '直接') sync.direct = true; else sync.relaySeen = true;
   sync.connected = true; sync.via = via;
-  const elapsed = elapsedOf(msg, live, sentSec);
+  const elapsed = elapsedOf(msg, live);
   if (msg.hat !== undefined) setShownHat(msg.hat);
   if (msg.step !== pres.step) goStep(msg.step, elapsed);
   else {
@@ -3149,32 +3177,27 @@ function applySyncMessage(msg, via, live = true, sentSec = 0) {
   }
 }
 
+// 参加者：中継を待ち受ける。つながるとすぐ今の段階が届き、そのあとは変わるたびに届く（切れても自動でつなぎ直す）
 function relaySubscribe(room) {
-  // ①最後に送られた段階を取りにいく（途中参加でも今の段階に合わせる）
-  let polled = false;
-  const poll = () => {
-    if (polled) return; polled = true;
-    fetch(`${RELAY_URL}/${room}/json?poll=1&since=latest`).then(r => r.text()).then(text => {
-      const lines = text.trim().split('\n').filter(Boolean);
-      const last = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
-      if (last && last.message) applySyncMessage(JSON.parse(last.message), '中継', false, last.time);
-    }).catch(() => { /* 取れなくても②で待つ */ });
+  if (!RELAY_DB_URL) return;
+  let cur = null, first = true, retry = null;
+  const es = new EventSource(`${RELAY_DB_URL}/rooms/${room}.json`);
+  sync.es = es;
+  const again = () => { es.close(); clearTimeout(retry); retry = setTimeout(() => relaySubscribe(room), 4000); };
+  const got = (ev, merge) => {
+    let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+    if (!d) return;
+    const key = d.path.slice(1);
+    if (key) cur = { ...cur, [key]: d.data }; else cur = merge ? { ...cur, ...d.data } : d.data;
+    const live = !first; first = false;
+    if (!cur || (!live && Date.now() - cur.ts > RELAY.staleSec * 1000)) return;   // まだ始まっていないか、前回の発表の残り
+    applySyncMessage({ ...cur, hat: cur.hat || null }, '中継', live);   // 帽子なし（null）は保存されないので補う
   };
-  // ②これから送られる段階を待ち受ける（切れても自動でつなぎ直す）
-  try {
-    const es = new EventSource(`${RELAY_URL}/${room}/sse`);
-    sync.es = es;
-    es.addEventListener('open', (ev) => {
-      sync.relayConnected = true; updateHud();
-      // 中継のサーバーからの「つながった」合図には時刻が入っている → この端末の時計のずれを調べてから①をする
-      if (ev.data) { try { const t = JSON.parse(ev.data).time; if (t) sync.clockOff = t - Date.now() / 1000; } catch (e) { /* 時刻がなければ調べない */ } poll(); }
-    });
-    es.onmessage = (ev) => {
-      try { const m = JSON.parse(ev.data); if (m.event === 'message' && m.message) applySyncMessage(JSON.parse(m.message), '中継', true, m.time); } catch (e) { /* 形式違いは無視 */ }
-    };
-    es.onerror = () => { sync.relayConnected = false; updateHud(); };
-  } catch (e) { /* EventSourceが使えない環境 */ }
-  setTimeout(poll, 1000);
+  es.addEventListener('put', ev => got(ev, false));
+  es.addEventListener('patch', ev => got(ev, true));
+  es.addEventListener('cancel', again);
+  es.onopen = () => { first = true; sync.relayConnected = true; refreshConnected(); };
+  es.onerror = () => { sync.relayConnected = false; refreshConnected(); if (es.readyState === 2) again(); };
 }
 
 // 参加者：発表者の部屋につながる（受け取るだけ）
@@ -3186,16 +3209,20 @@ async function syncJoin(room) {
   const connect = () => {
     const conn = peer.connect(room, { reliable: true });
     sync.conn = conn;
-    conn.on('open', () => { sync.connected = true; updateHud(); });
+    conn.on('open', () => { sync.direct = true; refreshConnected(); });
     conn.on('data', (msg) => applySyncMessage(msg, '直接'));
-    const lost = () => { sync.connected = false; updateHud(); clearTimeout(sync.retry); sync.retry = setTimeout(connect, 3000); };
-    conn.on('close', lost); conn.on('error', lost);
+    const lost = (err) => {
+      if (err && err.type === 'negotiation-failed') sync.why = '発表者は見つかりましたが、このWi-Fiでは直接つながりません。やり直し中…';
+      sync.direct = false; refreshConnected(); clearTimeout(sync.retry); sync.retry = setTimeout(connect, sync.connected ? 15000 : 3000);   // 中継で届いていれば、ゆっくりやり直す
+    };
+    conn.on('close', () => lost()); conn.on('error', lost);
   };
   peer.on('open', connect);
   peer.on('error', (err) => {
     // 発表者の部屋がまだ開いていない（peer-unavailable）などは、少し待ってつなぎ直す
-    sync.connected = false; updateHud();
-    clearTimeout(sync.retry); sync.retry = setTimeout(() => { if (peer.open) connect(); else try { peer.reconnect(); } catch (e) { /* 無視 */ } }, 3000);
+    sync.why = err.type === 'peer-unavailable' ? '発表者の部屋がまだ開いていません。待っています…' : '同期の受付につながりません。やり直し中…';
+    sync.direct = false; refreshConnected();
+    clearTimeout(sync.retry); sync.retry = setTimeout(() => { if (peer.open) connect(); else try { peer.reconnect(); } catch (e) { /* 無視 */ } }, sync.connected ? 15000 : 3000);
   });
 }
 
