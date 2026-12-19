@@ -60,6 +60,12 @@
   #credit { position: fixed; left: 8px; bottom: max(70px, calc(env(safe-area-inset-bottom) + 60px)); z-index: 5; display: none; max-width: calc(100% - 16px);
     padding: 4px 8px; border-radius: 6px; background: rgba(15,20,30,0.72); color: #e2e8f0; font-size: 11px; line-height: 1.5; }
   #credit a { color: #93c5fd; }
+  #cam { transition: opacity 1s; }
+  #standby { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none; width: min(88vw, 460px); text-align: center; padding: 18px; }
+  #faceText { font-size: 19px; font-weight: 700; line-height: 1.6; }
+  #btnFace { padding: 20px; font-size: 21px; background: #ca8a04; }
+  #bgmRow { margin-top: 12px; font-size: 13px; color: #cbd5e1; word-break: break-all; }
+  #btnSound { position: fixed; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); z-index: 6; display: none; width: auto; margin: 0; padding: 10px 14px; font-size: 14px; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
 </style>
 <script type="importmap">
@@ -113,6 +119,9 @@
 
 <div id="list" class="panel"></div>
 <div id="presBar"><button class="btn sub" id="btnPrev">◀ 戻る</button><button class="btn" id="btnNext">次へ ▶</button><button class="btn sub" id="btnCenter">正面に戻す</button><button class="btn sub" id="btnQR">QR</button></div>
+<div id="standby" class="panel"><div id="faceText"></div><button class="btn" id="btnFace"></button>
+  <div id="bgmRow"><span id="bgmName"></span><br><button class="btn small sub" id="btnBgmPick">BGMを選ぶ</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
+<button class="btn sub" id="btnSound">🔇 音を出す</button>
 <div id="presStep" class="panel"></div>
 <button class="btn" id="btnXR">🥽 ゴーグルで見る</button>
 <div id="qrBox"><div class="card"><div style="font-weight:700;font-size:18px">スマホで参加しよう</div><canvas id="qrCanvas"></canvas><p id="qrUrl"></p><p style="color:#555">（画面をタップで閉じる）</p></div></div>
@@ -161,7 +170,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-model1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-title2';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -169,6 +178,61 @@ const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
 const PARAM_AUDIENCE = params.get('audience') === '1';
 const PARAM_ROOM = (params.get('room') || '').replace(/[^a-zA-Z0-9_-]/g, '');   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
+const PARAM_LITE = params.get('lite') === '1';   // 重い端末用：星を最初から減らす
+// 確認用：?debugTitleTime=8 のように付けると、タイトルの段階の8秒の場面で止めて表示する（debugYaw=90 で右、debugPitch=-60 で下を向く）
+const DEBUG_TITLE = params.has('debugTitleTime') ? Math.max(0, Number(params.get('debugTitleTime')) || 0) : null;
+const DEBUG_YAW = Number(params.get('debugYaw')) || 0;
+const DEBUG_PITCH = Number(params.get('debugPitch')) || 0;
+const DEBUG_ROOM = 'linear-gradient(90deg, rgba(0,0,0,.45), transparent 22% 78%, rgba(0,0,0,.45)), linear-gradient(#2b2a2c 0 18%, #4a443d 18% 19%, #37332f 19% 66%, #1f1a16 66% 67%, #3a2f25 67%)';
+
+// ===== シーン1「タイトル」の設定（文や秒数を直すときは、ここだけを書きかえる）=====
+const TITLE_SCENE = {
+  // 出す文。story は1行15文字くらいまで。行を増やすときは time.storyEvery を短くする
+  text: {
+    prologue: '2027年1月　テクガレにて…',
+    title: 'デジタル岡大',
+    subtitle: 'AR PROJECT',
+    story: ['スマホのカメラの向こうに、', 'もうひとつの世界が重なる。', '岡山大学の新しい挑戦が、', 'いま、ここから始まる。'],
+  },
+  // 時間の流れ（始まってからの秒数）
+  time: {
+    light: 0.8,          // ここまでに1点に光が集まる
+    open: 2,             // ここまでに宇宙の窓が開ききる
+    prologueIn: 3.6,     // 序文が奥に出る（足元を通り、後ろへ抜けて消える）
+    titleIn: 7, titleStop: 9.6,          // タイトルが頭の上に現れる・正面で止まる
+    subtitleIn: 9.8,     // 副題が出る
+    storyIn: 10,         // 物語の1行目が奥に出る
+    storyEvery: 2.6,     // 次の行が出るまでの間
+    total: 30,           // 演出全体の長さ
+    close: 0.8,          // 次の段階に進んだとき、窓が閉じるまでの長さ
+  },
+  // 星の流れる速さ（[秒, 速さ m/秒] を並べる。2〜5秒がワープ）
+  starSpeed: [[0, 1], [2, 6], [2.8, 55], [4.2, 55], [5.6, 5], [10, 4], [24, 2], [30, 1.5]],
+  // 宇宙の窓（m）。distance：窓までの距離、depth：窓の奥の深さ、centerY：目の高さから見た窓の中心、darkness：夜空の濃さ（0〜1）
+  window: { distance: 6, width: 8, height: 4.5, depth: 60, centerY: 0.4, darkness: 0.88 },
+  // 星の数（large：SurfaceとQuest、phone：スマホ、lite：重い端末）、stretch：ワープ中の線の伸び方、colors：星の色
+  stars: { large: 3000, phone: 1500, lite: 600, stretch: 0.11, colors: ['#ffffff', '#ffffff', '#cfe3ff', '#9cc4ff', '#ffe9c2'] },
+  minFps: 40,            // 1秒の描画回数がこれより少ない端末では、星を lite の数に減らす
+  // 星雲（もや）。x・y・z：場所（zは奥への距離）、size：大きさ、strength：濃さ、turn：回る速さ
+  nebula: [
+    { x: -9, y: 4, z: 34, size: 34, color: '#4f46e5', strength: 0.75, turn: 0.02 },
+    { x: 11, y: -1, z: 38, size: 36, color: '#c026d3', strength: 0.55, turn: -0.016 },
+    { x: 2, y: 8, z: 46, size: 34, color: '#0891b2', strength: 0.55, turn: 0.012 },
+    { x: 0, y: 1, z: 52, size: 26, color: '#f59e0b', strength: 0.25, turn: -0.01 },
+  ],
+  // タイトルの大きさ（m）と場所。titleDistance：止まる距離、titleFrom：降りてくる前の距離、titleFromAngle：降りてくる前の見上げる角度（90で真上）
+  // titleLean：降りてくる間の傾き（度。大きいほど立体的）、titleLayers：厚みを出す板の枚数
+  titleWidth: 3.2, titleDistance: 4, titleY: 0.45, titleFrom: 7, titleFromAngle: 100, titleLean: 35, titleLayers: 8,
+  // 序文・物語の文の大きさ（1文字の幅 m）と、狭い画面でこの距離（m）まで来ても切れない大きさに合わせる距離
+  storyCharSize: 0.34, storyReadAt: 3.6, storyLayers: 5,
+  // 文の通り道。from：出てくる奥の距離、to：消える後ろの距離、floor：目の高さから足元の文までの下がり、speed：速さ（m/秒）、tilt：奥での起き上がり（度。0で床に寝る）
+  crawl: { from: 14, to: 5, floor: 1.35, speed: 2, tilt: 55 },
+  // 色
+  colors: { gold: ['#FFF3B0', '#F5C542', '#B8860B'], side: '#8A5A0A', outline: '#3B2A05', glow: '#FFD76A', subtitle: '#7DD3FC', story: '#FDE68A' },
+  cameraDim: 0.55,       // この段階の間のカメラ映像の明るさ（1で暗くしない）
+  // BGM。file：曲の場所（なければ音なしで進む）、startAt：曲の何秒目から鳴らすか、volume：大きさ（0〜1）、fadeFrom〜fadeTo：小さくして止める秒数
+  bgm: { file: '', startAt: 0, volume: 0.8, fadeFrom: 24, fadeTo: 30 },
+};
 
 // spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
 const DEFAULT_DATA = {
@@ -1568,7 +1632,7 @@ async function openPerm(mode) {
 $('btnPermAll').addEventListener('click', askAll);
 $('btnPermReload').addEventListener('click', () => location.reload());
 $('btnPermBack').addEventListener('click', () => { $('perm').style.display = 'none'; ui.start.style.display = 'flex'; });
-$('btnPermGo').addEventListener('click', () => { $('perm').style.display = 'none'; if (state.pendingMode === 'present') startPresent(); else startAR(); });
+$('btnPermGo').addEventListener('click', () => { if (state.pendingMode === 'present' && !PARAM_AUDIENCE) unlockBgm(); $('perm').style.display = 'none'; if (state.pendingMode === 'present') startPresent(); else startAR(); });
 
 if (inLine) {
   $('lineBanner').style.display = 'block';
@@ -1605,30 +1669,384 @@ const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6,
 
 function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return x >= 1 ? 1 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
 
-function makeTitle() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024; canvas.height = 320;
-  const ctx = canvas.getContext('2d');
-  const g = ctx.createLinearGradient(0, 0, 1024, 0);
-  g.addColorStop(0, '#60a5fa'); g.addColorStop(0.5, '#c084fc'); g.addColorStop(1, '#f472b6');
-  ctx.fillStyle = 'rgba(15,23,42,0.55)';
-  ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(10, 10, 1004, 300, 40); else ctx.rect(10, 10, 1004, 300); ctx.fill();
-  ctx.strokeStyle = g; ctx.lineWidth = 8; ctx.stroke();
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = 'bold 130px sans-serif'; ctx.fillStyle = g;
-  ctx.shadowColor = '#a78bfa'; ctx.shadowBlur = 30;
-  ctx.fillText('デジタル岡大', 512, 135);
-  ctx.shadowBlur = 0; ctx.font = 'bold 56px sans-serif'; ctx.fillStyle = '#e2e8f0';
-  ctx.fillText('AR PROJECT', 512, 245);
-  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
-  return mesh;
+// ===== シーン1「タイトル」の演出（正面に宇宙の窓が開き、文字が奥から足元を通って後ろへ流れる）=====
+// 全部 pres.root の中に置くので、スマホ・Surface・ゴーグルで同じ向き・同じ大きさに見える。
+// 見え方はすべて「始まってからの秒数 t」だけで決まる（同じ t なら、どの端末でも同じ場面になる）
+const ts = {
+  ready: false, active: false, startMs: 0, open: 0, landed: false,
+  root: new THREE.Group(), u: null, stars: null, streaks: null, nebula: [], total: 0,
+  fps: { from: 0, frames: 0, done: false }, travel: null
+};
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smooth = (a, b, x) => { const k = clamp01((x - a) / (b - a)); return k * k * (3 - 2 * k); };
+
+// 宇宙の窓：目の位置から見て、6m先の窓の中に入る向きの物だけを見せる（縁ほど薄い）
+const WINDOW_GLSL = `
+  uniform vec3 uCam; uniform vec3 uCenter; uniform vec2 uHalf; uniform float uOpen;
+  float windowMask(vec3 p) {
+    vec3 d = p - uCam;
+    if (d.z > -0.05 || uOpen < 0.001) return 0.0;
+    vec2 hit = uCam.xy + d.xy * ((uCenter.z - uCam.z) / d.z);
+    return 1.0 - smoothstep(0.5, 1.0, length((hit - uCenter.xy) / (uHalf * uOpen)));
+  }`;
+
+function starCount() {
+  const C = TITLE_SCENE.stars;
+  if (PARAM_LITE) return C.lite;
+  const phone = (isIOS || isAndroid) && !/OculusBrowser/i.test(UA);
+  return phone ? C.phone : C.large;
+}
+function setStarCount(n) {
+  ts.total = n;
+  ts.stars.geometry.setDrawRange(0, n);
+  ts.streaks.geometry.setDrawRange(0, n * 2);
+}
+
+// 星がこれまでに進んだ距離（m）。速さの表（TITLE_SCENE.starSpeed）を足し合わせて求める
+function buildTravel() {
+  const key = TITLE_SCENE.starSpeed, step = 0.05, last = key[key.length - 1][0];
+  const speedAt = (t) => {
+    for (let i = 1; i < key.length; i++) if (t <= key[i][0]) return key[i - 1][1] + (key[i][1] - key[i - 1][1]) * smooth(key[i - 1][0], key[i][0], t);
+    return key[key.length - 1][1];
+  };
+  const sum = [0];
+  for (let i = 1; i * step <= last + step; i++) sum.push(sum[i - 1] + speedAt((i - 0.5) * step) * step);
+  const at = (t) => {
+    const x = Math.max(0, t) / step, i = Math.floor(x);
+    if (i >= sum.length - 1) return sum[sum.length - 1] + (x - sum.length + 1) * step * speedAt(last);
+    return sum[i] + (sum[i + 1] - sum[i]) * (x - i);
+  };
+  return { at, speedAt };
+}
+
+function buildSpace() {
+  const W = TITLE_SCENE.window;
+  ts.travel = buildTravel();
+  ts.u = {
+    uCam: { value: new THREE.Vector3() }, uOpen: { value: 0 },
+    uCenter: { value: new THREE.Vector3(0, W.centerY, -W.distance) }, uHalf: { value: new THREE.Vector2(W.width / 2, W.height / 2) },
+    uTravel: { value: 0 }, uStretch: { value: 0 }, uDepth: { value: W.depth }, uPx: { value: 800 }, uTime: { value: 0 }, uGain: { value: 1 }
+  };
+  // 暗い夜空（これがないと、明るい部屋では星が見えない）
+  const backMat = new THREE.ShaderMaterial({
+    uniforms: { ...ts.u, uColor: { value: new THREE.Color(0x050a1e) }, uAlpha: { value: W.darkness } }, transparent: true, depthWrite: false, depthTest: false,
+    vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: WINDOW_GLSL + 'varying vec3 vP; uniform vec3 uColor; uniform float uAlpha;\nvoid main() { gl_FragColor = vec4(uColor, uAlpha * windowMask(vP));\n#include <colorspace_fragment>\n}'
+  });
+  const backGeo = new THREE.PlaneGeometry(W.depth * 3, W.depth * 2); backGeo.translate(0, 0, -W.distance - W.depth);
+  const back = new THREE.Mesh(backGeo, backMat); back.renderOrder = -10; back.frustumCulled = false;
+  ts.root.add(back);
+
+  // 星雲：ぼかしの絵を大きな板に貼り、ゆっくり回す
+  const puff = document.createElement('canvas'); puff.width = puff.height = 256;
+  const px = puff.getContext('2d');
+  px.fillStyle = '#000'; px.fillRect(0, 0, 256, 256); px.globalCompositeOperation = 'lighter';
+  const rnd = seeded(7);
+  for (let i = 0; i < 70; i++) {
+    const a = rnd() * 6.28, r = Math.pow(rnd(), 0.7) * 78, x = 128 + Math.cos(a) * r, y = 128 + Math.sin(a) * r, s = 14 + rnd() * 34;
+    const g = px.createRadialGradient(x, y, 0, x, y, s);
+    g.addColorStop(0, `rgba(255,255,255,${0.05 + rnd() * 0.12})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+    px.fillStyle = g; px.fillRect(0, 0, 256, 256);
+  }
+  const puffTex = new THREE.CanvasTexture(puff);
+  for (const n of TITLE_SCENE.nebula) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(n.size, n.size), new THREE.ShaderMaterial({
+      uniforms: { ...ts.u, uMap: { value: puffTex }, uColor: { value: new THREE.Color(n.color) }, uAlpha: { value: n.strength }, uLocal: { value: new THREE.Matrix4() } },
+      transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+      vertexShader: 'uniform mat4 uLocal; varying vec3 vP; varying vec2 vUv; void main() { vUv = uv; vP = (uLocal * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: WINDOW_GLSL + 'varying vec3 vP; varying vec2 vUv; uniform sampler2D uMap; uniform vec3 uColor; uniform float uAlpha;\nvoid main() { gl_FragColor = vec4(uColor, texture2D(uMap, vUv).r * uAlpha * windowMask(vP));\n#include <colorspace_fragment>\n}'
+    }));
+    m.position.set(n.x, n.y, -n.z); m.renderOrder = -9; m.frustumCulled = false; m.userData.turn = n.turn;
+    ts.root.add(m); ts.nebula.push(m);
+  }
+
+  // 星：1つの星につき、点1つと、ワープ中に伸びる線1本。位置の計算は画面を描く側（GPU）でまとめて行う
+  const N = Math.max(TITLE_SCENE.stars.large, TITLE_SCENE.stars.phone, TITLE_SCENE.stars.lite);
+  const pos = new Float32Array(N * 3), look = new Float32Array(N * 4), lpos = new Float32Array(N * 6), llook = new Float32Array(N * 8), end = new Float32Array(N * 2);
+  const rs = seeded(42), c = new THREE.Color();
+  const spread = (W.distance + W.depth) / W.distance;
+  for (let i = 0; i < N; i++) {
+    const a = rs() * Math.PI * 2, r = 0.05 + rs() * 1.05;   // 中心ほど多め。まっすぐ目に向かってくる星は作らない
+    const x = Math.cos(a) * r * W.width / 2 * spread * 0.8, y = W.centerY + Math.sin(a) * r * W.height / 2 * spread * 0.8, z = rs() * W.depth;
+    c.set(TITLE_SCENE.stars.colors[Math.floor(rs() * TITLE_SCENE.stars.colors.length)]);
+    const size = 0.035 + Math.pow(rs(), 4) * 0.12;
+    pos.set([x, y, z], i * 3); look.set([c.r, c.g, c.b, size], i * 4);
+    lpos.set([x, y, z, x, y, z], i * 6); llook.set([c.r, c.g, c.b, size, c.r, c.g, c.b, size], i * 8); end.set([0, 1], i * 2);
+  }
+  const vert = (line) => WINDOW_GLSL + `
+    attribute vec4 aLook; ${line ? 'attribute float aEnd; uniform float uStretch;' : 'uniform float uPx; uniform float uTime;'}
+    uniform float uTravel; uniform float uDepth; varying vec4 vC;
+    void main() {
+      float front = -1.5;                                  // ここまで近づいたら、いちばん奥へ戻って使い回す
+      float far = uCenter.z - uDepth;
+      float len = front - far;
+      float run = mod(position.z / uDepth * len + uTravel, len);
+      vec3 p = vec3(position.xy, far + run);
+      ${line ? 'p.z = max(far, p.z - aEnd * uStretch);' : ''}
+      float fade = smoothstep(0.0, 10.0, run) * (1.0 - smoothstep(len - 3.0, len, run));
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      gl_Position = projectionMatrix * mv;
+      float a = fade * windowMask(p);
+      ${line ? 'a *= (1.0 - aEnd) * 0.9 * smoothstep(0.1, 1.5, uStretch);'
+             : 'float s = aLook.w * uPx / max(0.5, -mv.z); gl_PointSize = clamp(s * 2.2, 2.0, 22.0); a *= clamp(s, 0.35, 1.0) * (0.8 + 0.2 * sin(uTime * 2.0 + position.x * 9.0));'}
+      vC = vec4(aLook.rgb, a);
+    }`;
+  const mat = (line) => new THREE.ShaderMaterial({
+    uniforms: ts.u, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, vertexShader: vert(line),
+    fragmentShader: 'varying vec4 vC;\nvoid main() {\n' + (line ? 'float k = 1.0;' : 'float d = length(gl_PointCoord - 0.5) * 2.0; float k = pow(max(0.0, 1.0 - d), 1.6);') + '\ngl_FragColor = vec4(vC.rgb, vC.a * k);\n#include <colorspace_fragment>\n}'
+  });
+  const pg = new THREE.BufferGeometry();
+  pg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); pg.setAttribute('aLook', new THREE.BufferAttribute(look, 4));
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.BufferAttribute(lpos, 3)); lg.setAttribute('aLook', new THREE.BufferAttribute(llook, 4)); lg.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
+  ts.stars = new THREE.Points(pg, mat(false)); ts.streaks = new THREE.LineSegments(lg, mat(true));
+  for (const o of [ts.stars, ts.streaks]) { o.frustumCulled = false; o.renderOrder = -8; ts.root.add(o); }
+  setStarCount(starCount());
+}
+
+// 毎回同じ並びになる乱数（どの端末でも同じ星空にするため）
+function seeded(s) { return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
+
+// 文字の板。fill：文字の色（1色か、上から下への色の並び）、outline：縁取り、glow：にじむ光
+function textPlane(text, o) {
+  const f = o.px || 120, pad = Math.ceil(f * 0.45);
+  const cv = document.createElement('canvas'); let ctx = cv.getContext('2d');
+  const font = `${o.weight || 'bold'} ${f}px "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif`;
+  const setup = () => { ctx.font = font; if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(f * (o.spacing || 0))}px`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; };
+  setup();
+  cv.width = Math.ceil(ctx.measureText(text).width + pad * 2); cv.height = Math.ceil(f * 1.2 + pad * 2);
+  setup();
+  const x = cv.width / 2, y = cv.height / 2;
+  if (o.glow) { ctx.shadowColor = o.glow; ctx.shadowBlur = pad * 0.8; ctx.fillStyle = o.glow; ctx.fillText(text, x, y); ctx.fillText(text, x, y); ctx.shadowBlur = 0; }
+  if (o.outline) { ctx.strokeStyle = o.outline; ctx.lineWidth = f * 0.1; ctx.strokeText(text, x, y); }
+  if (Array.isArray(o.fill)) {
+    const g = ctx.createLinearGradient(0, y - f * 0.5, 0, y + f * 0.5);
+    o.fill.forEach((c, i) => g.addColorStop(i / (o.fill.length - 1), c)); ctx.fillStyle = g;
+  } else ctx.fillStyle = o.fill;
+  ctx.fillText(text, x, y);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, cv.height / cv.width), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  m.userData.charW = f / cv.width;   // 板の幅に対する1文字の幅
+  m.scale.setScalar(o.width);
+  return m;
+}
+
+// 金色のタイトル。濃い色の板を後ろに重ねて厚みを出す。シーン1でも、あとの段階でも同じ物を使う
+function makeGoldTitle() {
+  const C = TITLE_SCENE.colors, g = new THREE.Group(), T = TITLE_SCENE.text;
+  const edge = textPlane(T.title, { px: 200, fill: C.outline, outline: C.outline, width: TITLE_SCENE.titleWidth });
+  const side = textPlane(T.title, { px: 200, fill: C.side, outline: C.outline, width: TITLE_SCENE.titleWidth });
+  for (let i = TITLE_SCENE.titleLayers; i >= 1; i--) {
+    const m = i === TITLE_SCENE.titleLayers ? edge : i === 1 ? side : side.clone();
+    m.position.z = -0.022 * i; m.renderOrder = 1; g.add(m);
+  }
+  const front = textPlane(T.title, { px: 200, fill: C.gold, outline: C.outline, glow: C.glow, width: TITLE_SCENE.titleWidth });
+  front.renderOrder = 2; g.add(front);
+  const sub = textPlane(T.subtitle, { px: 90, fill: C.subtitle, outline: '#0b2a3d', glow: '#0ea5e9', spacing: 0.18, width: TITLE_SCENE.titleWidth * 0.5 });
+  sub.position.y = -TITLE_SCENE.titleWidth * 0.175; sub.renderOrder = 2; g.add(sub);
+  g.userData = { front, sub };
+  return g;
+}
+
+function buildTitleScene() {
+  const C = TITLE_SCENE.colors, T = TITLE_SCENE.text;
+  pres.root.add(ts.root); ts.root.visible = false;
+  buildSpace();
+  ts.title = makeGoldTitle(); ts.root.add(ts.title);
+  // 1行の文。濃い色の板を下に重ねて厚みを出す
+  const line = (text) => {
+    const g = new THREE.Group(), n = TITLE_SCENE.storyLayers;
+    const side = textPlane(text, { px: 110, fill: C.side, outline: C.outline, width: 1 });
+    const front = textPlane(text, { px: 110, fill: C.story, outline: 'rgba(30,20,0,0.85)', glow: 'rgba(120,80,10,0.8)', width: 1 });
+    for (let i = n; i >= 1; i--) { const m = i === 1 ? side : side.clone(); m.position.z = -0.0055 * i; m.renderOrder = 3; g.add(m); }
+    front.renderOrder = 4; g.add(front);
+    g.userData = { charW: front.userData.charW, mats: [side.material, front.material] };
+    g.visible = false; ts.root.add(g); return g;
+  };
+  ts.prologue = line(T.prologue);
+  ts.lines = T.story.map(line);
+  // 光の玉（始まりの光と、タイトルが止まったときの光）
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128; const x = cv.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,240,200,0.6)'); g.addColorStop(1, 'rgba(255,215,106,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  ts.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
+  ts.flash.renderOrder = 0; ts.root.add(ts.flash);
+  ts.ready = true;
+}
+
+// 始めから elapsed 秒たった場面から始める
+function startTitleScene(elapsed = 0) {
+  ts.active = true; ts.open = 1; ts.startMs = performance.now() - elapsed * 1000;
+  ts.landed = elapsed > TITLE_SCENE.time.titleStop + 0.3;
+  ts.fps.from = 0; ts.fps.frames = 0;
+}
+function stopTitleScene() { ts.active = false; }
+function titleTime() { return DEBUG_TITLE != null ? DEBUG_TITLE : (performance.now() - ts.startMs) / 1000; }
+
+// 横が狭い画面でも文字が切れないように、距離 dist で画面に収まる倍率を求める
+function fitScale(width, dist) {
+  if (renderer.xr.isPresenting) return 1;
+  return Math.min(1, 2 * Math.tan(camera.fov * DEG / 2) * camera.aspect * dist * 0.92 / width);
+}
+
+// 正面の奥から足元を通り、後ろへ抜ける1行。sec：この行が出てからの秒数
+// 奥では読みやすいように起き上がり、足元に近づくほど床に寝る
+function placeLine(m, sec) {
+  const C = TITLE_SCENE.crawl, d = C.from - C.speed * sec;   // d：正面への距離（マイナスは後ろ）
+  m.visible = sec > 0 && d > -C.to && ts.open > 0.01;
+  if (!m.visible) return;
+  const w = TITLE_SCENE.storyCharSize / m.userData.charW;
+  m.scale.setScalar(w * fitScale(w, TITLE_SCENE.storyReadAt));
+  m.position.set(0, -C.floor, -d);
+  m.rotation.x = (-90 + C.tilt * smooth(0.3, 6, d)) * DEG;
+  const a = smooth(0, 1.2, sec) * smooth(-C.to, -C.to + 2, d) * ts.open;
+  for (const x of m.userData.mats) x.opacity = a;
+}
+
+function updateTitleScene(dt, now) {
+  if (!ts.ready) return;
+  if (!ts.active) ts.open = Math.max(0, ts.open - dt / TITLE_SCENE.time.close);   // 次の段階に進むと、縮んで閉じる
+  ts.root.visible = ts.open > 0.001;
+  if (!ts.root.visible) return;
+  const t = titleTime(), M = TITLE_SCENE.time, W = TITLE_SCENE.window, U = ts.u;
+  // 宇宙の窓と星
+  U.uOpen.value = Math.max(0.0001, (1 - Math.pow(1 - clamp01((t - M.light) / (M.open - M.light)), 3)) * smooth(0, 1, ts.open));
+  U.uCam.value.copy(pres.root.worldToLocal(camera.getWorldPosition(new THREE.Vector3())));
+  U.uTravel.value = ts.travel.at(t);
+  U.uStretch.value = Math.max(0, ts.travel.speedAt(t) - 6) * TITLE_SCENE.stars.stretch;
+  U.uTime.value = t;
+  U.uPx.value = renderer.xr.isPresenting ? 1700 : renderer.domElement.height / (2 * Math.tan(camera.fov * DEG / 2));
+  ts.streaks.visible = U.uStretch.value > 0.05;
+  for (const n of ts.nebula) { n.rotation.z = n.userData.turn * t; n.updateMatrix(); n.material.uniforms.uLocal.value.copy(n.matrix); }
+  // 始まりの光（0〜2秒）と、タイトルが止まったときの光
+  const gather = smooth(0, M.light, t) * (1 - smooth(M.light, M.open, t)), hit = t < M.titleStop ? 0 : Math.exp(-(t - M.titleStop) * 2.5);
+  ts.flash.visible = gather > 0.01 || hit > 0.01;
+  if (gather > 0.01) { ts.flash.position.set(0, W.centerY, -W.distance); ts.flash.scale.setScalar(0.3 + 2.2 * smooth(0, M.open, t)); ts.flash.material.opacity = gather * ts.open; }
+  else { ts.flash.position.set(0, TITLE_SCENE.titleY, -TITLE_SCENE.titleDistance - 0.3); ts.flash.scale.set(6, 3, 1); ts.flash.material.opacity = 0.75 * hit * ts.open; }
+  // 序文
+  placeLine(ts.prologue, t - M.prologueIn);
+  // タイトル：頭の上から弧をえがいて正面へ降りてきて止まり、そのあとはその場でゆっくり浮かぶ
+  const fly = clamp01((t - M.titleIn) / (M.titleStop - M.titleIn)), fe = 1 - Math.pow(1 - fly, 2), d = TITLE_SCENE.titleDistance;
+  const rest = Math.atan2(TITLE_SCENE.titleY, d), el = TITLE_SCENE.titleFromAngle * DEG * (1 - fe) + rest * fe;   // el：見上げる角度
+  const dist = TITLE_SCENE.titleFrom + (Math.hypot(d, TITLE_SCENE.titleY) - TITLE_SCENE.titleFrom) * fe, after = Math.max(0, t - M.titleStop);
+  ts.title.visible = t >= M.titleIn;
+  ts.title.position.set(0, Math.sin(el) * dist + 0.06 * Math.sin(after * 1.3) * smooth(0, 2, after), -Math.cos(el) * dist);
+  ts.title.rotation.x = (el - rest) + TITLE_SCENE.titleLean * DEG * Math.sin(Math.PI * Math.sqrt(fe));   // いつも見る人のほうを向き、途中だけ余分に傾く
+  ts.title.rotation.y = 0.22 * Math.sin(after * 0.6);
+  ts.title.scale.setScalar(Math.max(0.001, fitScale(TITLE_SCENE.titleWidth, d) * ts.open * (1 + 0.1 * hit)));
+  ts.title.userData.sub.material.opacity = smooth(M.subtitleIn, M.subtitleIn + 0.7, t);
+  for (const m of ts.title.children) if (m !== ts.title.userData.sub) m.material.opacity = smooth(M.titleIn, M.titleIn + 0.5, t);
+  if (ts.active && !ts.landed && t >= M.titleStop) { ts.landed = true; if (DEBUG_TITLE == null) presBurst(ts.title.getWorldPosition(new THREE.Vector3()), 220); }
+  // 物語の文
+  ts.lines.forEach((m, i) => placeLine(m, t - M.storyIn - i * M.storyEvery));
+  ui.canvas.dataset.titleTime = t.toFixed(2);   // 確かめる用：今の場面の秒数
+  measureFps(now);
+}
+
+// 始めの2秒の描画回数を測り、遅い端末では星と星雲を減らす
+function measureFps(now) {
+  const F = ts.fps;
+  if (F.done || !ts.active || DEBUG_TITLE != null || document.hidden) return;
+  if (!F.from) { F.from = now; F.frames = 0; return; }
+  F.frames++;
+  if (now - F.from < 2) return;
+  F.done = true; F.value = F.frames / (now - F.from);
+  if (F.value < TITLE_SCENE.minFps && ts.total > TITLE_SCENE.stars.lite) {
+    setStarCount(TITLE_SCENE.stars.lite);
+    ts.nebula.forEach((n, i) => { n.visible = i < 2; });
+  }
+}
+
+// ===== BGM（発表者の端末だけで自動で鳴らす。参加者はボタンを押した人だけ）=====
+// 曲は ①この端末で選んで保存した曲（ブラウザの中だけに保存） ②TITLE_SCENE.bgm.file の順に探す。なければ音なしで進む
+const bgm = { ctx: null, gain: null, buf: null, src: null, name: '', loading: null, on: !PARAM_AUDIENCE };
+function bgmStore(mode, fn) {
+  return new Promise((res, rej) => {
+    const open = indexedDB.open('dokadai-bgm', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('songs');
+    open.onerror = () => rej(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('songs', mode), rq = fn(tx.objectStore('songs'));
+      tx.oncomplete = () => { open.result.close(); res(rq.result); }; tx.onerror = () => { open.result.close(); rej(tx.error); };
+    };
+  });
+}
+// ボタンを押した直後に呼ぶ（ブラウザは、画面を押すまで音を鳴らせないため）
+function unlockBgm() {
+  try {
+    if (!bgm.ctx) { bgm.ctx = new (window.AudioContext || window.webkitAudioContext)(); bgm.gain = bgm.ctx.createGain(); bgm.gain.connect(bgm.ctx.destination); }
+    if (bgm.ctx.state !== 'running') bgm.ctx.resume().catch(() => {});
+  } catch (e) { /* 音が使えない環境では、音なしで進む */ }
+}
+function loadBgm() {
+  if (!bgm.loading) bgm.loading = (async () => {
+    let data = null;
+    if (!PARAM_AUDIENCE) { try { const f = await bgmStore('readonly', s => s.get('title')); if (f) { data = await f.data.arrayBuffer(); bgm.name = f.name; } } catch (e) { /* 保存が使えない環境 */ } }
+    if (!data && TITLE_SCENE.bgm.file) { try { const r = await fetch(TITLE_SCENE.bgm.file); if (r.ok) { data = await r.arrayBuffer(); bgm.name = TITLE_SCENE.bgm.file; } } catch (e) { /* 読めなければ音なし */ } }
+    try { if (data && bgm.ctx) bgm.buf = await bgm.ctx.decodeAudioData(data); } catch (e) { bgm.name = ''; }
+    renderStandby();
+    if (bgm.buf && ts.active) playBgm(titleTime());   // 読み込みが演出の開始に間に合わなかったときは、途中から鳴らす
+  })();
+  return bgm.loading;
+}
+function playBgm(t) {
+  const B = TITLE_SCENE.bgm;
+  stopBgm(0);
+  if (!bgm.on || !bgm.buf || t >= B.fadeTo || DEBUG_TITLE != null) return;
+  const at = B.startAt + t;
+  if (at >= bgm.buf.duration) return;
+  const c = bgm.ctx, n = c.currentTime, src = c.createBufferSource(), g = bgm.gain.gain;
+  src.buffer = bgm.buf; src.connect(bgm.gain);
+  g.cancelScheduledValues(n); g.setValueAtTime(0, n); g.linearRampToValueAtTime(B.volume, n + 0.3);
+  g.setValueAtTime(B.volume, n + Math.max(0.3, B.fadeFrom - t)); g.linearRampToValueAtTime(0, n + Math.max(0.6, B.fadeTo - t));
+  src.start(n, at); src.stop(n + Math.max(0.7, B.fadeTo - t + 0.1));
+  bgm.src = src;
+}
+function stopBgm(fade = 0.6) {
+  if (!bgm.src) return;
+  const n = bgm.ctx.currentTime, g = bgm.gain.gain, v = g.value;
+  g.cancelScheduledValues(n); g.setValueAtTime(v, n); g.linearRampToValueAtTime(0, n + fade);
+  try { bgm.src.stop(n + fade + 0.02); } catch (e) { /* もう終わっている */ }
+  bgm.src = null;
+}
+$('bgmFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  unlockBgm();
+  try {
+    bgm.buf = await bgm.ctx.decodeAudioData(await f.arrayBuffer()); bgm.name = f.name;
+    await bgmStore('readwrite', s => s.put({ name: f.name, data: f }, 'title')).catch(() => {});
+  } catch (err) { showMsg('この曲は読み込めませんでした。別のファイルを選んでください', 5000); }
+  e.target.value = ''; renderStandby();
+});
+$('btnBgmPick').addEventListener('click', () => $('bgmFile').click());
+$('btnBgmTest').addEventListener('click', () => { if (bgm.src) stopBgm(); else playBgm(0); });
+// 参加者用：音を出す・止める
+$('btnSound').addEventListener('click', async () => {
+  unlockBgm(); bgm.on = !bgm.on;
+  $('btnSound').textContent = bgm.on ? '🔊 音を止める' : '🔇 音を出す';
+  if (!bgm.on) { stopBgm(); return; }
+  if (!bgm.loading) loadBgm(); else if (ts.active) playBgm(titleTime());
+});
+
+// ===== 待機画面（正面に合わせるボタン）=====
+function faceFront() { recenter(); if (!pres.gotOrientation && !pres.dragLook) pres.centered = false; pres.faced = true; }
+$('btnFace').addEventListener('click', () => { pres.faceBtn = true; faceFront(); renderStandby(); });
+function renderStandby() {
+  const show = state.mode === 'present' && pres.step === ST.STANDBY && !renderer.xr.isPresenting && DEBUG_TITLE == null;
+  $('standby').style.display = show ? 'block' : 'none';
+  $('faceText').textContent = pres.faceBtn ? '✅ 正面に合わせました。このままお待ちください' : 'スマホを前のモニターに向けて、「正面に合わせる」を押してください';
+  $('btnFace').textContent = pres.faceBtn ? 'もう一度合わせる' : '正面に合わせる';
+  $('bgmRow').style.display = PARAM_AUDIENCE ? 'none' : 'block';
+  $('bgmName').textContent = bgm.buf ? `BGM：${bgm.name}` : 'BGM：なし（音なしで進みます）';
+  $('btnBgmTest').style.display = bgm.buf ? 'inline-block' : 'none';
 }
 
 function buildPresentation() {
   scene.add(pres.root);
   // タイトル：正面4m
-  const title = makeTitle();
+  const title = makeGoldTitle();
   const titleWrap = new THREE.Group(); titleWrap.position.set(0, 0.35, -4); titleWrap.add(title);
   pres.root.add(titleWrap);
   pres.title = { obj: titleWrap, mesh: title, appearAt: -1, visible: false, bounceStart: -10, phase: 0 };
@@ -1661,6 +2079,7 @@ function buildPresentation() {
   for (let i = 0; i < N; i++) geo.attributes.position.array[i * 3 + 1] = -9999;
   buildArVrLabels();
   buildShowModels();
+  buildTitleScene();
 }
 
 // ===== プレゼンモードのマスコットとキャンパス模型 =====
@@ -1792,11 +2211,20 @@ function setVisible(it, v, delay = 0) {
   it.burstDone = false;
 }
 
-function goStep(i) {
+// elapsed：その段階が始まってから、すでにたっている秒数（発表者より遅れて届いた・途中から参加したとき）
+function goStep(i, elapsed = 0) {
   const prev = pres.step;
   pres.step = Math.max(0, Math.min(PRES_STEPS.length - 1, i));
   const s = pres.step;
-  setVisible(pres.title, s >= ST.TITLE && !palmModeFor(s) && s !== ST.MASCOT && s !== ST.CAMPUS);   // ほかのものが主役の段階ではタイトルを隠す
+  if (s !== prev || !pres.stepAt) pres.stepAt = Date.now() - elapsed * 1000;
+  if (s === ST.TITLE && prev !== ST.TITLE) {
+    if (!pres.faced && !renderer.xr.isPresenting) faceFront();   // 「正面に合わせる」を押さなかった人は、今向いている方向を正面にする
+    startTitleScene(elapsed); playBgm(elapsed);
+    ui.msg.style.display = 'none';   // 前の段階のお知らせがタイトルに重ならないように消す
+  } else if (s !== ST.TITLE && prev === ST.TITLE) { stopTitleScene(); stopBgm(); }
+  ui.cam.style.opacity = s === ST.TITLE ? TITLE_SCENE.cameraDim : 1;   // 宇宙を目立たせるため、カメラの映像を少し暗くする
+  renderStandby();
+  setVisible(pres.title, s > ST.TITLE && !palmModeFor(s) && s !== ST.MASCOT && s !== ST.CAMPUS);   // ほかのものが主役の段階ではタイトルを隠す
   setVisible(pres.mascot, s === ST.MASCOT || s === ST.FINALE);
   setVisible(pres.campus, s === ST.CAMPUS);
   $('credit').style.display = s === ST.CAMPUS ? 'block' : 'none';
@@ -1821,7 +2249,7 @@ function goStep(i) {
     presBurst(camera.position.clone().add(new THREE.Vector3(0, 0, 0)), 400, true);
   }
   $('presStep').textContent = `${s + 1} / ${PRES_STEPS.length}　${PRES_STEPS[s].name}`;
-  if (!PARAM_AUDIENCE) syncBroadcast();   // 参加者のスマホにも同じ段階を伝える
+  if (!PARAM_AUDIENCE && DEBUG_TITLE == null) syncBroadcast();   // 参加者のスマホにも同じ段階を伝える
   updateHud();
 }
 
@@ -1864,6 +2292,7 @@ function updatePresentation() {
     });
   }
   updateShowModels(now);
+  updateTitleScene(dt, now);
   updateArVr(dt, now);
   updateParticles(dt);
 }
@@ -2048,17 +2477,27 @@ async function startPresent() {
     ui.cam.srcObject = state.stream; ui.cam.style.display = 'block';
     await ui.cam.play().catch(() => {});
     loadVision(false);   // 人物モードは裏で先に準備しておく（参加者のスマホも同じ）
+  } else if (DEBUG_TITLE != null) {
+    document.body.style.background = DEBUG_ROOM;   // 確認用：暗い部屋の絵
   } else {
     scene.background = new THREE.Color(0x1e293b);
   }
+  if (DEBUG_TITLE != null) {   // 確認用：タイトルの段階で時間を止める。同期はしない
+    pres.dragLook = true; pres.faced = true;
+    goStep(ST.TITLE, DEBUG_TITLE);
+    pres.yaw = -DEBUG_YAW * DEG; pres.pitch = DEBUG_PITCH * DEG; camera.quaternion.setFromEuler(new THREE.Euler(pres.pitch, pres.yaw, 0, 'YXZ'));
+    return;
+  }
   goStep(0);
+  if (!PARAM_AUDIENCE) loadBgm();
+  else if (TITLE_SCENE.bgm.file) fetch(TITLE_SCENE.bgm.file, { method: 'HEAD' }).then(r => { if (r.ok) $('btnSound').style.display = 'block'; }).catch(() => {});   // 曲が置いてあるときだけ、音のボタンを出す
   checkXR();   // ゴーグル（Questなど）で開いたときだけ「ゴーグルで見る」ボタンを出す
   if (PARAM_AUDIENCE) {
     if (PARAM_ROOM) {
       syncJoin(PARAM_ROOM);
       // 4秒たっても発表者につながらなければ、自分で見られるように自動で進める
-      setTimeout(() => { if (!sync.connected) { goStep(ST.TITLE); setTimeout(() => { if (!sync.connected) goStep(ST.OBJECTS); }, 1200); } }, 4000);
-    } else { setTimeout(() => goStep(ST.TITLE), 600); setTimeout(() => goStep(ST.OBJECTS), 1800); }
+      setTimeout(() => { if (!sync.connected) { goStep(ST.TITLE); setTimeout(() => { if (!sync.connected) goStep(ST.OBJECTS); }, TITLE_SCENE.time.total * 1000); } }, 4000);
+    } else { setTimeout(() => goStep(ST.TITLE), 4000); setTimeout(() => goStep(ST.OBJECTS), 4000 + TITLE_SCENE.time.total * 1000); }
   } else {
     syncHost();
   }
@@ -2066,7 +2505,7 @@ async function startPresent() {
 
 $('btnNext').addEventListener('click', () => goStep(pres.step + 1));
 $('btnPrev').addEventListener('click', () => goStep(pres.step - 1));
-$('btnCenter').addEventListener('click', () => { if (pres.dragLook) { pres.yaw = 0; pres.pitch = 0; camera.quaternion.identity(); } else recenter(); });
+$('btnCenter').addEventListener('click', () => { if (pres.dragLook) { pres.yaw = 0; pres.pitch = 0; camera.quaternion.identity(); pres.root.rotation.y = 0; } else recenter(); pres.faced = true; });
 window.addEventListener('keydown', (e) => {
   if (state.mode !== 'present' || PARAM_AUDIENCE) return;
   // プレゼン用リモコン（PageDown/PageUp）やキーボードでも操作できる
@@ -2115,7 +2554,7 @@ async function syncHost() {
     peer.on('connection', (conn) => {
       conn.on('open', () => {
         sync.conns.push(conn);
-        conn.send({ type: 'step', step: pres.step, ts: Date.now() });   // 今の段階をすぐ伝える
+        conn.send(stepMessage());   // 今の段階をすぐ伝える
         setSyncStatus(`同期：接続 ${sync.conns.length}人`);
       });
       const drop = () => { sync.conns = sync.conns.filter(c => c !== conn); setSyncStatus(`同期：接続 ${sync.conns.length}人`); };
@@ -2135,8 +2574,10 @@ async function syncHost() {
   open();
 }
 
+// 段階の合図。ts：送った時刻、stepAt：その段階が始まった時刻（古い版の端末は stepAt を読まないので、そのまま動く）
+function stepMessage() { return { type: 'step', step: pres.step, ts: Date.now(), stepAt: pres.stepAt }; }
 function syncBroadcast() {
-  const msg = { type: 'step', step: pres.step, ts: Date.now() };
+  const msg = stepMessage();
   for (const c of sync.conns) { try { if (c.open) c.send(msg); } catch (e) { /* 無視 */ } }
   relayPublish(msg);
 }
@@ -2150,32 +2591,60 @@ async function relayPublish(msg) {
   refreshSyncStatus();
 }
 
+// 合図を受け取ったとき、その段階が始まってから何秒たっているかを求める
+// live：今送られたばかりの合図か。sentSec：中継のサーバーが受け取った時刻（保存されていた合図のとき）
+function elapsedOf(msg, live, sentSec) {
+  if (!Number.isFinite(msg.stepAt) || !Number.isFinite(msg.ts)) return 0;   // 古い版の合図：受け取った瞬間を0秒にする
+  const before = Math.max(0, (msg.ts - msg.stepAt) / 1000);   // 送る時点でたっていた秒数（発表者の時計だけで計算するので、ずれない）
+  const late = (Date.now() - msg.ts) / 1000;                  // 届くまでの秒数（端末の時計どうしのずれを含む）
+  if (live) return before + (late >= 0 && late <= 2 ? late : 0);   // 2秒を超えるときは時計のずれとみなして足さない
+  // 保存されていた合図（途中参加）：この端末の時計がずれていれば、中継のサーバーの時計で計算する
+  if (sync.clockOff != null && Math.abs(sync.clockOff) > 2 && sentSec) return before + Math.max(0, Date.now() / 1000 + sync.clockOff - sentSec);
+  return late >= -2 ? before + Math.max(0, late) : before;
+}
+
 // 参加者：受け取った段階を反映する（直接・中継のどちらから届いても、新しいものだけ使う）
-function applySyncMessage(msg, via) {
+function applySyncMessage(msg, via, live = true, sentSec = 0) {
   if (!msg || msg.type !== 'step' || !Number.isInteger(msg.step)) return;
   if (msg.ts && msg.ts < sync.lastTs) return;
+  const again = msg.ts && msg.ts === sync.lastTs;   // 同じ合図が、もう一方の経路からも届いた
   if (msg.ts) sync.lastTs = msg.ts;
   sync.connected = true; sync.via = via;
-  if (msg.step !== pres.step) goStep(msg.step); else updateHud();
+  const elapsed = elapsedOf(msg, live, sentSec);
+  if (msg.step !== pres.step) goStep(msg.step, elapsed);
+  else {
+    // つなぎ直したときなど：タイトルの場面が1秒以上ずれていれば合わせ直す
+    if (!again && Number.isFinite(msg.stepAt) && msg.step === ST.TITLE && ts.active && Math.abs(titleTime() - elapsed) > 1) startTitleScene(elapsed);
+    updateHud();
+  }
 }
 
 function relaySubscribe(room) {
   // ①最後に送られた段階を取りにいく（途中参加でも今の段階に合わせる）
-  fetch(`${RELAY_URL}/${room}/json?poll=1&since=latest`).then(r => r.text()).then(text => {
-    const lines = text.trim().split('\n').filter(Boolean);
-    const last = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
-    if (last && last.message) applySyncMessage(JSON.parse(last.message), '中継');
-  }).catch(() => { /* 取れなくても②で待つ */ });
+  let polled = false;
+  const poll = () => {
+    if (polled) return; polled = true;
+    fetch(`${RELAY_URL}/${room}/json?poll=1&since=latest`).then(r => r.text()).then(text => {
+      const lines = text.trim().split('\n').filter(Boolean);
+      const last = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
+      if (last && last.message) applySyncMessage(JSON.parse(last.message), '中継', false, last.time);
+    }).catch(() => { /* 取れなくても②で待つ */ });
+  };
   // ②これから送られる段階を待ち受ける（切れても自動でつなぎ直す）
   try {
     const es = new EventSource(`${RELAY_URL}/${room}/sse`);
     sync.es = es;
-    es.onopen = () => { sync.relayConnected = true; updateHud(); };
+    es.addEventListener('open', (ev) => {
+      sync.relayConnected = true; updateHud();
+      // 中継のサーバーからの「つながった」合図には時刻が入っている → この端末の時計のずれを調べてから①をする
+      if (ev.data) { try { const t = JSON.parse(ev.data).time; if (t) sync.clockOff = t - Date.now() / 1000; } catch (e) { /* 時刻がなければ調べない */ } poll(); }
+    });
     es.onmessage = (ev) => {
-      try { const m = JSON.parse(ev.data); if (m.event === 'message' && m.message) applySyncMessage(JSON.parse(m.message), '中継'); } catch (e) { /* 形式違いは無視 */ }
+      try { const m = JSON.parse(ev.data); if (m.event === 'message' && m.message) applySyncMessage(JSON.parse(m.message), '中継', true, m.time); } catch (e) { /* 形式違いは無視 */ }
     };
     es.onerror = () => { sync.relayConnected = false; updateHud(); };
   } catch (e) { /* EventSourceが使えない環境 */ }
+  setTimeout(poll, 1000);
 }
 
 // 参加者：発表者の部屋につながる（受け取るだけ）
@@ -2304,7 +2773,7 @@ function enterRunning() {
 
 // ===== ボタン =====
 $('btnAR').addEventListener('click', () => openPerm('ar'));
-$('btnPresent').addEventListener('click', () => openPerm('present'));
+$('btnPresent').addEventListener('click', () => { if (!PARAM_AUDIENCE) unlockBgm(); openPerm('present'); });   // 音の準備は、ボタンを押した直後にしておく
 if (PARAM_PRESENT) { $('btnAR').classList.add('sub'); }
 $('btnPC').addEventListener('click', startPC);
 $('btnRotL').addEventListener('click', () => { state.headingOffset -= 5; updateHud(); });
@@ -2331,6 +2800,8 @@ $('btnTest').addEventListener('click', () => {
   buildSpots();
   showMsg('現在地の東西南北15mに地点を置きました。正面（白い出っ張り）はこちらを向いています');
 });
+
+if (DEBUG_TITLE != null) startPresent();   // 確認用：すぐにタイトルの段階を出す
 
 // ===== 描画ループ =====
 let frameCount = 0;
