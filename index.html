@@ -173,7 +173,8 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-hat2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-qr1';   // 表示中の版（更新が反映されたかの確認用）
+const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -3199,8 +3200,10 @@ async function syncJoin(room) {
 }
 
 // 参加用QRコード（聞いている人がスマホで開くURL）
+// localhost は「その端末自身」を指すので、スマホからは開けない。https でない住所もカメラが使えない → 公開ページの住所にする
+const QR_LOCAL = location.protocol !== 'https:' || /^(localhost|127\.|\[::1\])/.test(location.hostname);
 function audienceUrl() {
-  const u = new URL(location.href);
+  const u = new URL(QR_LOCAL ? PUBLIC_URL : location.href);
   u.search = '';
   u.searchParams.set('mode', 'present');
   u.searchParams.set('audience', '1');
@@ -3221,7 +3224,7 @@ async function showQR() {
     const ctx = cv.getContext('2d');
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = '#000';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect(margin + c * cell, margin + r * cell, cell, cell);
-    $('qrUrl').textContent = `${url}\n部屋：${presenterRoomId()}（この端末では毎回同じ番号。スライドに貼ったQRはそのまま使えます）`;
+    $('qrUrl').textContent = `${url}\n部屋：${presenterRoomId()}（この端末では毎回同じ番号。スライドに貼ったQRはそのまま使えます）${QR_LOCAL ? '\n手元の確認ページです。スマホでは公開ページ（最後に取り込んだ版）が開きます' : ''}`;
     $('qrBox').style.display = 'flex';
   } catch (e) { reportError('QRコード', e); }
 }
