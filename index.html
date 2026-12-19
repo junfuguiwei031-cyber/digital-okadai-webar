@@ -170,7 +170,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-title2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-title4';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -197,41 +197,51 @@ const TITLE_SCENE = {
   // 時間の流れ（始まってからの秒数）
   time: {
     light: 0.8,          // ここまでに1点に光が集まる
-    open: 2,             // ここまでに宇宙の窓が開ききる
-    prologueIn: 3.6,     // 序文が奥に出る（足元を通り、後ろへ抜けて消える）
-    titleIn: 7, titleStop: 9.6,          // タイトルが頭の上に現れる・正面で止まる
-    subtitleIn: 9.8,     // 副題が出る
-    storyIn: 10,         // 物語の1行目が奥に出る
-    storyEvery: 2.6,     // 次の行が出るまでの間
-    total: 30,           // 演出全体の長さ
-    close: 0.8,          // 次の段階に進んだとき、窓が閉じるまでの長さ
+    open: 2,             // ここまでに宇宙の窓が開く（そのあとの広がり方は下の spread）
+    prologueIn: 2.65,    // 序文が奥に出る（足元を通り、後ろへ抜けて消える）
+    titleIn: 20, titleStop: 22.6,        // タイトルが上に現れる（曲の盛り上がりに合わせる）・正面で止まる
+    subtitleIn: 22.8,    // 副題が出る
+    storyIn: 4.8,        // 物語の1行目が奥に出る（最後の行が titleIn までに消えきるようにする）
+    storyEvery: 2.15,    // 次の行が出るまでの間
+    total: 32,           // 演出全体の長さ
+    close: 1.2,          // 次の段階に進んだとき、窓が閉じるまでの長さ
   },
-  // 星の流れる速さ（[秒, 速さ m/秒] を並べる。2〜5秒がワープ）
-  starSpeed: [[0, 1], [2, 6], [2.8, 55], [4.2, 55], [5.6, 5], [10, 4], [24, 2], [30, 1.5]],
-  // 宇宙の窓（m）。distance：窓までの距離、depth：窓の奥の深さ、centerY：目の高さから見た窓の中心、darkness：夜空の濃さ（0〜1）
-  window: { distance: 6, width: 8, height: 4.5, depth: 60, centerY: 0.4, darkness: 0.88 },
-  // 星の数（large：SurfaceとQuest、phone：スマホ、lite：重い端末）、stretch：ワープ中の線の伸び方、colors：星の色
-  stars: { large: 3000, phone: 1500, lite: 600, stretch: 0.11, colors: ['#ffffff', '#ffffff', '#cfe3ff', '#9cc4ff', '#ffe9c2'] },
+  // 星の流れる速さ（[秒, 速さ m/秒] を並べる。2〜5秒と、タイトルが出る20秒の前後がワープ）
+  starSpeed: [[0, 1], [2, 6], [2.8, 55], [4.2, 55], [5.6, 5], [10, 4], [17.5, 4], [19.8, 45], [20.6, 45], [22.6, 4], [26, 2], [32, 1.5]],
+  // 宇宙の広がり方。[秒, 正面の中心から横の端までの角度] を並べる。端の半分の角度から外側は、だんだん薄くなる
+  // 34で正面の窓くらい、360以上で前後左右・上下の全部が宇宙になる（VRのように包まれる）
+  spread: [[0.8, 0], [2, 34], [9, 44], [16, 70], [20, 400]],
+  // distance・centerY：広がり始める点の場所（m。目の高さから）、depth：宇宙の奥行き（m。前と後ろの両方）、darkness：始めの夜空の濃さ（0〜1。全部が宇宙になると1になる）
+  window: { distance: 6, centerY: 0.4, depth: 60, darkness: 0.88 },
+  vrCalm: 0.5,           // ゴーグルで見るときの星の速さ（1でスマホと同じ。小さいほど酔いにくい）
+  // 星の数（large：SurfaceとQuest、phone：スマホ、lite：重い端末）、far：遠くで動かない星、stretch：ワープ中の線の伸び方、colors：星の色
+  stars: { large: 5000, phone: 2600, lite: 1000, far: 1800, stretch: 0.11, colors: ['#ffffff', '#ffffff', '#cfe3ff', '#9cc4ff', '#ffe9c2'] },
   minFps: 40,            // 1秒の描画回数がこれより少ない端末では、星を lite の数に減らす
-  // 星雲（もや）。x・y・z：場所（zは奥への距離）、size：大きさ、strength：濃さ、turn：回る速さ
+  // 星雲（もや）。x・y・z：場所（zは正面の奥への距離。マイナスは後ろ）、size：大きさ、strength：濃さ、turn：回る速さ
   nebula: [
     { x: -9, y: 4, z: 34, size: 34, color: '#4f46e5', strength: 0.75, turn: 0.02 },
     { x: 11, y: -1, z: 38, size: 36, color: '#c026d3', strength: 0.55, turn: -0.016 },
     { x: 2, y: 8, z: 46, size: 34, color: '#0891b2', strength: 0.55, turn: 0.012 },
     { x: 0, y: 1, z: 52, size: 26, color: '#f59e0b', strength: 0.25, turn: -0.01 },
+    { x: -40, y: 6, z: 2, size: 46, color: '#7c3aed', strength: 0.5, turn: 0.012 },
+    { x: 40, y: -4, z: 4, size: 46, color: '#2563eb', strength: 0.5, turn: -0.012 },
+    { x: 12, y: 6, z: -42, size: 50, color: '#c026d3', strength: 0.5, turn: 0.01 },
+    { x: -16, y: -6, z: -40, size: 44, color: '#0891b2', strength: 0.45, turn: -0.01 },
+    { x: 4, y: 42, z: 6, size: 46, color: '#4f46e5', strength: 0.5, turn: 0.01 },
+    { x: -6, y: -42, z: 4, size: 46, color: '#6d28d9', strength: 0.4, turn: -0.01 },
   ],
-  // タイトルの大きさ（m）と場所。titleDistance：止まる距離、titleFrom：降りてくる前の距離、titleFromAngle：降りてくる前の見上げる角度（90で真上）
+  // タイトルの大きさ（m）と場所。titleDistance：止まる距離、titleFrom：降りてくる前の距離、titleFromAngle：降りてくる前の見上げる角度（90で真上。大きくすると、前を向いている人に見え始めるのが遅くなる）
   // titleLean：降りてくる間の傾き（度。大きいほど立体的）、titleLayers：厚みを出す板の枚数
-  titleWidth: 3.2, titleDistance: 4, titleY: 0.45, titleFrom: 7, titleFromAngle: 100, titleLean: 35, titleLayers: 8,
+  titleWidth: 3.2, titleDistance: 4, titleY: 0.45, titleFrom: 7, titleFromAngle: 28, titleLean: 35, titleLayers: 8,
   // 序文・物語の文の大きさ（1文字の幅 m）と、狭い画面でこの距離（m）まで来ても切れない大きさに合わせる距離
   storyCharSize: 0.34, storyReadAt: 3.6, storyLayers: 5,
   // 文の通り道。from：出てくる奥の距離、to：消える後ろの距離、floor：目の高さから足元の文までの下がり、speed：速さ（m/秒）、tilt：奥での起き上がり（度。0で床に寝る）
-  crawl: { from: 14, to: 5, floor: 1.35, speed: 2, tilt: 55 },
+  crawl: { from: 14, to: 3.5, floor: 1.35, speed: 2, tilt: 55 },
   // 色
   colors: { gold: ['#FFF3B0', '#F5C542', '#B8860B'], side: '#8A5A0A', outline: '#3B2A05', glow: '#FFD76A', subtitle: '#7DD3FC', story: '#FDE68A' },
   cameraDim: 0.55,       // この段階の間のカメラ映像の明るさ（1で暗くしない）
   // BGM。file：曲の場所（なければ音なしで進む）、startAt：曲の何秒目から鳴らすか、volume：大きさ（0〜1）、fadeFrom〜fadeTo：小さくして止める秒数
-  bgm: { file: '', startAt: 0, volume: 0.8, fadeFrom: 24, fadeTo: 30 },
+  bgm: { file: '', startAt: 0, volume: 0.8, fadeFrom: 26, fadeTo: 32 },
 };
 
 // spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
@@ -1669,26 +1679,36 @@ const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6,
 
 function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return x >= 1 ? 1 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
 
-// ===== シーン1「タイトル」の演出（正面に宇宙の窓が開き、文字が奥から足元を通って後ろへ流れる）=====
+// ===== シーン1「タイトル」の演出（正面の点から宇宙が広がって全体を包み、文字が奥から足元を通って後ろへ流れる）=====
 // 全部 pres.root の中に置くので、スマホ・Surface・ゴーグルで同じ向き・同じ大きさに見える。
 // 見え方はすべて「始まってからの秒数 t」だけで決まる（同じ t なら、どの端末でも同じ場面になる）
 const ts = {
-  ready: false, active: false, startMs: 0, open: 0, landed: false,
+  ready: false, active: false, startMs: 0, closeMs: 0, open: 0, landed: false,
   root: new THREE.Group(), u: null, stars: null, streaks: null, nebula: [], total: 0,
   fps: { from: 0, frames: 0, done: false }, travel: null
 };
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const smooth = (a, b, x) => { const k = clamp01((x - a) / (b - a)); return k * k * (3 - 2 * k); };
 
-// 宇宙の窓：目の位置から見て、6m先の窓の中に入る向きの物だけを見せる（縁ほど薄い）
+// 宇宙の見える範囲：目から見た向きが、中心の向き（uDir）から uHalf（横・縦の角度）の内側にある物だけを見せる（端ほど薄い）
 const WINDOW_GLSL = `
-  uniform vec3 uCam; uniform vec3 uCenter; uniform vec2 uHalf; uniform float uOpen;
+  uniform vec3 uCam; uniform vec3 uDir; uniform vec2 uHalf;
   float windowMask(vec3 p) {
-    vec3 d = p - uCam;
-    if (d.z > -0.05 || uOpen < 0.001) return 0.0;
-    vec2 hit = uCam.xy + d.xy * ((uCenter.z - uCam.z) / d.z);
-    return 1.0 - smoothstep(0.5, 1.0, length((hit - uCenter.xy) / (uHalf * uOpen)));
+    if (uHalf.x < 0.002) return 0.0;
+    vec3 d = normalize(p - uCam), rx = normalize(cross(uDir, vec3(0.0, 1.0, 0.0))), ry = cross(rx, uDir);
+    vec2 q = vec2(dot(d, rx), dot(d, ry)); q /= max(length(q), 1e-5);
+    return 1.0 - smoothstep(0.5, 1.0, acos(clamp(dot(d, uDir), -1.0, 1.0)) * length(q / uHalf));
   }`;
+// 始まってからの秒数 t での広がり（横の端までの角度）
+function spreadAt(t) {
+  const key = TITLE_SCENE.spread;
+  if (t <= key[0][0]) return 0;
+  for (let i = 1; i < key.length; i++) if (t <= key[i][0]) {
+    const k = (t - key[i - 1][0]) / (key[i][0] - key[i - 1][0]), e = i === 1 ? 1 - Math.pow(1 - k, 3) : i === key.length - 1 ? k * k : k;
+    return key[i - 1][1] + (key[i][1] - key[i - 1][1]) * e;
+  }
+  return key[key.length - 1][1];
+}
 
 function starCount() {
   const C = TITLE_SCENE.stars;
@@ -1723,19 +1743,19 @@ function buildSpace() {
   const W = TITLE_SCENE.window;
   ts.travel = buildTravel();
   ts.u = {
-    uCam: { value: new THREE.Vector3() }, uOpen: { value: 0 },
-    uCenter: { value: new THREE.Vector3(0, W.centerY, -W.distance) }, uHalf: { value: new THREE.Vector2(W.width / 2, W.height / 2) },
+    uCam: { value: new THREE.Vector3() }, uDir: { value: new THREE.Vector3(0, 0, -1) },
+    uHalf: { value: new THREE.Vector2() },
     uTravel: { value: 0 }, uStretch: { value: 0 }, uDepth: { value: W.depth }, uPx: { value: 800 }, uTime: { value: 0 }, uGain: { value: 1 }
   };
   // 暗い夜空（これがないと、明るい部屋では星が見えない）
   const backMat = new THREE.ShaderMaterial({
-    uniforms: { ...ts.u, uColor: { value: new THREE.Color(0x050a1e) }, uAlpha: { value: W.darkness } }, transparent: true, depthWrite: false, depthTest: false,
+    uniforms: { ...ts.u, uColor: { value: new THREE.Color(0x050a1e) }, uAlpha: { value: W.darkness } }, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide,
     vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: WINDOW_GLSL + 'varying vec3 vP; uniform vec3 uColor; uniform float uAlpha;\nvoid main() { gl_FragColor = vec4(uColor, uAlpha * windowMask(vP));\n#include <colorspace_fragment>\n}'
   });
-  const backGeo = new THREE.PlaneGeometry(W.depth * 3, W.depth * 2); backGeo.translate(0, 0, -W.distance - W.depth);
+  const backGeo = new THREE.SphereGeometry(W.depth * 1.5, 32, 20);
   const back = new THREE.Mesh(backGeo, backMat); back.renderOrder = -10; back.frustumCulled = false;
-  ts.root.add(back);
+  ts.root.add(back); ts.sky = backMat;
 
   // 星雲：ぼかしの絵を大きな板に貼り、ゆっくり回す
   const puff = document.createElement('canvas'); puff.width = puff.height = 256;
@@ -1756,7 +1776,7 @@ function buildSpace() {
       vertexShader: 'uniform mat4 uLocal; varying vec3 vP; varying vec2 vUv; void main() { vUv = uv; vP = (uLocal * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: WINDOW_GLSL + 'varying vec3 vP; varying vec2 vUv; uniform sampler2D uMap; uniform vec3 uColor; uniform float uAlpha;\nvoid main() { gl_FragColor = vec4(uColor, texture2D(uMap, vUv).r * uAlpha * windowMask(vP));\n#include <colorspace_fragment>\n}'
     }));
-    m.position.set(n.x, n.y, -n.z); m.renderOrder = -9; m.frustumCulled = false; m.userData.turn = n.turn;
+    m.position.set(n.x, n.y, -n.z); m.lookAt(0, 0, 0); m.userData.face = m.quaternion.clone(); m.renderOrder = -9; m.frustumCulled = false; m.userData.turn = n.turn;
     ts.root.add(m); ts.nebula.push(m);
   }
 
@@ -1764,10 +1784,9 @@ function buildSpace() {
   const N = Math.max(TITLE_SCENE.stars.large, TITLE_SCENE.stars.phone, TITLE_SCENE.stars.lite);
   const pos = new Float32Array(N * 3), look = new Float32Array(N * 4), lpos = new Float32Array(N * 6), llook = new Float32Array(N * 8), end = new Float32Array(N * 2);
   const rs = seeded(42), c = new THREE.Color();
-  const spread = (W.distance + W.depth) / W.distance;
   for (let i = 0; i < N; i++) {
     const a = rs() * Math.PI * 2, r = 0.05 + rs() * 1.05;   // 中心ほど多め。まっすぐ目に向かってくる星は作らない
-    const x = Math.cos(a) * r * W.width / 2 * spread * 0.8, y = W.centerY + Math.sin(a) * r * W.height / 2 * spread * 0.8, z = rs() * W.depth;
+    const x = Math.cos(a) * r * 35, y = W.centerY + Math.sin(a) * r * 24, z = rs() * W.depth;
     c.set(TITLE_SCENE.stars.colors[Math.floor(rs() * TITLE_SCENE.stars.colors.length)]);
     const size = 0.035 + Math.pow(rs(), 4) * 0.12;
     pos.set([x, y, z], i * 3); look.set([c.r, c.g, c.b, size], i * 4);
@@ -1777,13 +1796,13 @@ function buildSpace() {
     attribute vec4 aLook; ${line ? 'attribute float aEnd; uniform float uStretch;' : 'uniform float uPx; uniform float uTime;'}
     uniform float uTravel; uniform float uDepth; varying vec4 vC;
     void main() {
-      float front = -1.5;                                  // ここまで近づいたら、いちばん奥へ戻って使い回す
-      float far = uCenter.z - uDepth;
+      float front = uDepth;                                // 横を通りすぎて、後ろのここまで来たら、いちばん奥へ戻って使い回す
+      float far = -uDepth;
       float len = front - far;
       float run = mod(position.z / uDepth * len + uTravel, len);
       vec3 p = vec3(position.xy, far + run);
       ${line ? 'p.z = max(far, p.z - aEnd * uStretch);' : ''}
-      float fade = smoothstep(0.0, 10.0, run) * (1.0 - smoothstep(len - 3.0, len, run));
+      float fade = smoothstep(0.0, 10.0, run) * (1.0 - smoothstep(len - 10.0, len, run));
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
       gl_Position = projectionMatrix * mv;
       float a = fade * windowMask(p);
@@ -1801,6 +1820,23 @@ function buildSpace() {
   lg.setAttribute('position', new THREE.BufferAttribute(lpos, 3)); lg.setAttribute('aLook', new THREE.BufferAttribute(llook, 4)); lg.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
   ts.stars = new THREE.Points(pg, mat(false)); ts.streaks = new THREE.LineSegments(lg, mat(true));
   for (const o of [ts.stars, ts.streaks]) { o.frustumCulled = false; o.renderOrder = -8; ts.root.add(o); }
+  // 遠くで動かない星（前後左右・上下のどこを見ても星があるようにする）
+  const M = TITLE_SCENE.stars.far, fp = new Float32Array(M * 3), fl = new Float32Array(M * 4);
+  for (let i = 0; i < M; i++) {
+    const u = rs() * 2 - 1, a = rs() * Math.PI * 2, q = Math.sqrt(1 - u * u);
+    c.set(TITLE_SCENE.stars.colors[Math.floor(rs() * TITLE_SCENE.stars.colors.length)]);
+    fp.set([Math.cos(a) * q * 80, u * 80, Math.sin(a) * q * 80], i * 3); fl.set([c.r, c.g, c.b, 0.12 + Math.pow(rs(), 5) * 0.4], i * 4);
+  }
+  const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(fp, 3)); fg.setAttribute('aLook', new THREE.BufferAttribute(fl, 4));
+  const fm = mat(false);
+  fm.vertexShader = WINDOW_GLSL + `
+    attribute vec4 aLook; uniform float uPx; uniform float uTime; varying vec4 vC;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
+      float s = aLook.w * uPx / 80.0; gl_PointSize = clamp(s * 2.2, 2.0, 14.0);
+      vC = vec4(aLook.rgb, clamp(s, 0.35, 0.9) * (0.8 + 0.2 * sin(uTime * 1.5 + position.x)) * windowMask(position));
+    }`;
+  const dome = new THREE.Points(fg, fm); dome.frustumCulled = false; dome.renderOrder = -8; ts.root.add(dome);
   setStarCount(starCount());
 }
 
@@ -1882,7 +1918,7 @@ function startTitleScene(elapsed = 0) {
   ts.landed = elapsed > TITLE_SCENE.time.titleStop + 0.3;
   ts.fps.from = 0; ts.fps.frames = 0;
 }
-function stopTitleScene() { ts.active = false; }
+function stopTitleScene() { if (ts.active) ts.closeMs = performance.now(); ts.active = false; }
 function titleTime() { return DEBUG_TITLE != null ? DEBUG_TITLE : (performance.now() - ts.startMs) / 1000; }
 
 // 横が狭い画面でも文字が切れないように、距離 dist で画面に収まる倍率を求める
@@ -1905,21 +1941,25 @@ function placeLine(m, sec) {
   for (const x of m.userData.mats) x.opacity = a;
 }
 
+const FACE_Z = new THREE.Vector3(0, 0, 1);
 function updateTitleScene(dt, now) {
   if (!ts.ready) return;
-  if (!ts.active) ts.open = Math.max(0, ts.open - dt / TITLE_SCENE.time.close);   // 次の段階に進むと、縮んで閉じる
+  if (!ts.active) ts.open = Math.min(ts.open, clamp01(1 - (performance.now() - ts.closeMs) / 1000 / TITLE_SCENE.time.close));   // 次の段階に進むと、縮んで閉じる（遅い端末でも同じ長さ）
   ts.root.visible = ts.open > 0.001;
   if (!ts.root.visible) return;
   const t = titleTime(), M = TITLE_SCENE.time, W = TITLE_SCENE.window, U = ts.u;
   // 宇宙の窓と星
-  U.uOpen.value = Math.max(0.0001, (1 - Math.pow(1 - clamp01((t - M.light) / (M.open - M.light)), 3)) * smooth(0, 1, ts.open));
+  const wide = spreadAt(t) * smooth(0, 1, ts.open), full = smooth(70, 300, wide), calm = renderer.xr.isPresenting ? TITLE_SCENE.vrCalm : 1;
+  U.uHalf.value.set(wide * DEG, wide * (0.6 + 0.4 * smooth(60, 180, wide)) * DEG);
+  ts.sky.uniforms.uAlpha.value = W.darkness + (1 - W.darkness) * full;   // 全部が宇宙になったら、部屋は完全に見えなくする
   U.uCam.value.copy(pres.root.worldToLocal(camera.getWorldPosition(new THREE.Vector3())));
-  U.uTravel.value = ts.travel.at(t);
-  U.uStretch.value = Math.max(0, ts.travel.speedAt(t) - 6) * TITLE_SCENE.stars.stretch;
+  U.uDir.value.set(0, W.centerY, -W.distance).sub(U.uCam.value).normalize();
+  U.uTravel.value = ts.travel.at(t) * calm;
+  U.uStretch.value = Math.max(0, ts.travel.speedAt(t) - 6) * TITLE_SCENE.stars.stretch * calm;
   U.uTime.value = t;
   U.uPx.value = renderer.xr.isPresenting ? 1700 : renderer.domElement.height / (2 * Math.tan(camera.fov * DEG / 2));
   ts.streaks.visible = U.uStretch.value > 0.05;
-  for (const n of ts.nebula) { n.rotation.z = n.userData.turn * t; n.updateMatrix(); n.material.uniforms.uLocal.value.copy(n.matrix); }
+  for (const n of ts.nebula) { n.quaternion.setFromAxisAngle(FACE_Z, n.userData.turn * t).premultiply(n.userData.face); n.updateMatrix(); n.material.uniforms.uLocal.value.copy(n.matrix); }
   // 始まりの光（0〜2秒）と、タイトルが止まったときの光
   const gather = smooth(0, M.light, t) * (1 - smooth(M.light, M.open, t)), hit = t < M.titleStop ? 0 : Math.exp(-(t - M.titleStop) * 2.5);
   ts.flash.visible = gather > 0.01 || hit > 0.01;
@@ -1927,7 +1967,7 @@ function updateTitleScene(dt, now) {
   else { ts.flash.position.set(0, TITLE_SCENE.titleY, -TITLE_SCENE.titleDistance - 0.3); ts.flash.scale.set(6, 3, 1); ts.flash.material.opacity = 0.75 * hit * ts.open; }
   // 序文
   placeLine(ts.prologue, t - M.prologueIn);
-  // タイトル：頭の上から弧をえがいて正面へ降りてきて止まり、そのあとはその場でゆっくり浮かぶ
+  // タイトル：上から弧をえがいて正面へ降りてきて止まり、そのあとはその場でゆっくり浮かぶ
   const fly = clamp01((t - M.titleIn) / (M.titleStop - M.titleIn)), fe = 1 - Math.pow(1 - fly, 2), d = TITLE_SCENE.titleDistance;
   const rest = Math.atan2(TITLE_SCENE.titleY, d), el = TITLE_SCENE.titleFromAngle * DEG * (1 - fe) + rest * fe;   // el：見上げる角度
   const dist = TITLE_SCENE.titleFrom + (Math.hypot(d, TITLE_SCENE.titleY) - TITLE_SCENE.titleFrom) * fe, after = Math.max(0, t - M.titleStop);
@@ -1937,7 +1977,7 @@ function updateTitleScene(dt, now) {
   ts.title.rotation.y = 0.22 * Math.sin(after * 0.6);
   ts.title.scale.setScalar(Math.max(0.001, fitScale(TITLE_SCENE.titleWidth, d) * ts.open * (1 + 0.1 * hit)));
   ts.title.userData.sub.material.opacity = smooth(M.subtitleIn, M.subtitleIn + 0.7, t);
-  for (const m of ts.title.children) if (m !== ts.title.userData.sub) m.material.opacity = smooth(M.titleIn, M.titleIn + 0.5, t);
+  for (const m of ts.title.children) if (m !== ts.title.userData.sub) m.material.opacity = smooth(M.titleIn, M.titleIn + 0.25, t);
   if (ts.active && !ts.landed && t >= M.titleStop) { ts.landed = true; if (DEBUG_TITLE == null) presBurst(ts.title.getWorldPosition(new THREE.Vector3()), 220); }
   // 物語の文
   ts.lines.forEach((m, i) => placeLine(m, t - M.storyIn - i * M.storyEvery));
@@ -2483,7 +2523,7 @@ async function startPresent() {
     scene.background = new THREE.Color(0x1e293b);
   }
   if (DEBUG_TITLE != null) {   // 確認用：タイトルの段階で時間を止める。同期はしない
-    pres.dragLook = true; pres.faced = true;
+    pres.dragLook = true; pres.faced = true; pres.centered = true;
     goStep(ST.TITLE, DEBUG_TITLE);
     pres.yaw = -DEBUG_YAW * DEG; pres.pitch = DEBUG_PITCH * DEG; camera.quaternion.setFromEuler(new THREE.Euler(pres.pitch, pres.yaw, 0, 'YXZ'));
     return;
