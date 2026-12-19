@@ -173,13 +173,13 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-relay1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-relay2';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 // 発表者と参加者の同期用の中継（Firebase Realtime Database）。直接つながらないWi-Fiでも、ふつうのWeb通信で届く
 // 送るのは、段階の番号・時刻・帽子の名前だけ。空のときは中継を使わない。書き込みのルールは firebase/database.rules.json
-const RELAY_DB_URL = '';
+const RELAY_DB_URL = 'https://digital-okadai-default-rtdb.asia-southeast1.firebasedatabase.app';
 const RELAY = { beatSec: 20, staleSec: 90 };   // beatSec：今の段階を送り直す間隔（秒）、staleSec：これより古い合図は、前回の発表の残りとみなして使わない
 const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
