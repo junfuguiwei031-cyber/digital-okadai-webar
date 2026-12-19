@@ -170,7 +170,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-title2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-title3';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -198,16 +198,16 @@ const TITLE_SCENE = {
   time: {
     light: 0.8,          // ここまでに1点に光が集まる
     open: 2,             // ここまでに宇宙の窓が開ききる
-    prologueIn: 3.6,     // 序文が奥に出る（足元を通り、後ろへ抜けて消える）
-    titleIn: 7, titleStop: 9.6,          // タイトルが頭の上に現れる・正面で止まる
-    subtitleIn: 9.8,     // 副題が出る
-    storyIn: 10,         // 物語の1行目が奥に出る
-    storyEvery: 2.6,     // 次の行が出るまでの間
-    total: 30,           // 演出全体の長さ
+    prologueIn: 2.65,    // 序文が奥に出る（足元を通り、後ろへ抜けて消える）
+    titleIn: 20, titleStop: 22.6,        // タイトルが上に現れる（曲の盛り上がりに合わせる）・正面で止まる
+    subtitleIn: 22.8,    // 副題が出る
+    storyIn: 4.8,        // 物語の1行目が奥に出る（最後の行が titleIn までに消えきるようにする）
+    storyEvery: 2.15,    // 次の行が出るまでの間
+    total: 32,           // 演出全体の長さ
     close: 0.8,          // 次の段階に進んだとき、窓が閉じるまでの長さ
   },
-  // 星の流れる速さ（[秒, 速さ m/秒] を並べる。2〜5秒がワープ）
-  starSpeed: [[0, 1], [2, 6], [2.8, 55], [4.2, 55], [5.6, 5], [10, 4], [24, 2], [30, 1.5]],
+  // 星の流れる速さ（[秒, 速さ m/秒] を並べる。2〜5秒と、タイトルが出る20秒の前後がワープ）
+  starSpeed: [[0, 1], [2, 6], [2.8, 55], [4.2, 55], [5.6, 5], [10, 4], [17.5, 4], [19.8, 45], [20.6, 45], [22.6, 4], [26, 2], [32, 1.5]],
   // 宇宙の窓（m）。distance：窓までの距離、depth：窓の奥の深さ、centerY：目の高さから見た窓の中心、darkness：夜空の濃さ（0〜1）
   window: { distance: 6, width: 8, height: 4.5, depth: 60, centerY: 0.4, darkness: 0.88 },
   // 星の数（large：SurfaceとQuest、phone：スマホ、lite：重い端末）、stretch：ワープ中の線の伸び方、colors：星の色
@@ -220,18 +220,18 @@ const TITLE_SCENE = {
     { x: 2, y: 8, z: 46, size: 34, color: '#0891b2', strength: 0.55, turn: 0.012 },
     { x: 0, y: 1, z: 52, size: 26, color: '#f59e0b', strength: 0.25, turn: -0.01 },
   ],
-  // タイトルの大きさ（m）と場所。titleDistance：止まる距離、titleFrom：降りてくる前の距離、titleFromAngle：降りてくる前の見上げる角度（90で真上）
+  // タイトルの大きさ（m）と場所。titleDistance：止まる距離、titleFrom：降りてくる前の距離、titleFromAngle：降りてくる前の見上げる角度（90で真上。大きくすると、前を向いている人に見え始めるのが遅くなる）
   // titleLean：降りてくる間の傾き（度。大きいほど立体的）、titleLayers：厚みを出す板の枚数
-  titleWidth: 3.2, titleDistance: 4, titleY: 0.45, titleFrom: 7, titleFromAngle: 100, titleLean: 35, titleLayers: 8,
+  titleWidth: 3.2, titleDistance: 4, titleY: 0.45, titleFrom: 7, titleFromAngle: 28, titleLean: 35, titleLayers: 8,
   // 序文・物語の文の大きさ（1文字の幅 m）と、狭い画面でこの距離（m）まで来ても切れない大きさに合わせる距離
   storyCharSize: 0.34, storyReadAt: 3.6, storyLayers: 5,
   // 文の通り道。from：出てくる奥の距離、to：消える後ろの距離、floor：目の高さから足元の文までの下がり、speed：速さ（m/秒）、tilt：奥での起き上がり（度。0で床に寝る）
-  crawl: { from: 14, to: 5, floor: 1.35, speed: 2, tilt: 55 },
+  crawl: { from: 14, to: 3.5, floor: 1.35, speed: 2, tilt: 55 },
   // 色
   colors: { gold: ['#FFF3B0', '#F5C542', '#B8860B'], side: '#8A5A0A', outline: '#3B2A05', glow: '#FFD76A', subtitle: '#7DD3FC', story: '#FDE68A' },
   cameraDim: 0.55,       // この段階の間のカメラ映像の明るさ（1で暗くしない）
   // BGM。file：曲の場所（なければ音なしで進む）、startAt：曲の何秒目から鳴らすか、volume：大きさ（0〜1）、fadeFrom〜fadeTo：小さくして止める秒数
-  bgm: { file: '', startAt: 0, volume: 0.8, fadeFrom: 24, fadeTo: 30 },
+  bgm: { file: '', startAt: 0, volume: 0.8, fadeFrom: 26, fadeTo: 32 },
 };
 
 // spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
@@ -1927,7 +1927,7 @@ function updateTitleScene(dt, now) {
   else { ts.flash.position.set(0, TITLE_SCENE.titleY, -TITLE_SCENE.titleDistance - 0.3); ts.flash.scale.set(6, 3, 1); ts.flash.material.opacity = 0.75 * hit * ts.open; }
   // 序文
   placeLine(ts.prologue, t - M.prologueIn);
-  // タイトル：頭の上から弧をえがいて正面へ降りてきて止まり、そのあとはその場でゆっくり浮かぶ
+  // タイトル：上から弧をえがいて正面へ降りてきて止まり、そのあとはその場でゆっくり浮かぶ
   const fly = clamp01((t - M.titleIn) / (M.titleStop - M.titleIn)), fe = 1 - Math.pow(1 - fly, 2), d = TITLE_SCENE.titleDistance;
   const rest = Math.atan2(TITLE_SCENE.titleY, d), el = TITLE_SCENE.titleFromAngle * DEG * (1 - fe) + rest * fe;   // el：見上げる角度
   const dist = TITLE_SCENE.titleFrom + (Math.hypot(d, TITLE_SCENE.titleY) - TITLE_SCENE.titleFrom) * fe, after = Math.max(0, t - M.titleStop);
@@ -1937,7 +1937,7 @@ function updateTitleScene(dt, now) {
   ts.title.rotation.y = 0.22 * Math.sin(after * 0.6);
   ts.title.scale.setScalar(Math.max(0.001, fitScale(TITLE_SCENE.titleWidth, d) * ts.open * (1 + 0.1 * hit)));
   ts.title.userData.sub.material.opacity = smooth(M.subtitleIn, M.subtitleIn + 0.7, t);
-  for (const m of ts.title.children) if (m !== ts.title.userData.sub) m.material.opacity = smooth(M.titleIn, M.titleIn + 0.5, t);
+  for (const m of ts.title.children) if (m !== ts.title.userData.sub) m.material.opacity = smooth(M.titleIn, M.titleIn + 0.25, t);
   if (ts.active && !ts.landed && t >= M.titleStop) { ts.landed = true; if (DEBUG_TITLE == null) presBurst(ts.title.getWorldPosition(new THREE.Vector3()), 220); }
   // 物語の文
   ts.lines.forEach((m, i) => placeLine(m, t - M.storyIn - i * M.storyEvery));
