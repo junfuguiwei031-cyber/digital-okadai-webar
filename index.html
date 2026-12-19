@@ -173,7 +173,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-relay2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-magic1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -662,7 +662,7 @@ async function loadVision(enableAfter = true) {
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
     // （手のひらにAR・VRを出す段階でも、手の認識を使う）
     vis.enabled = state.mode === 'present' ? !!(peopleStep(pres.step) || palmModeFor(pres.step)) : enableAfter;
-    if (enableAfter && vis.enabled && !vis.palmMode && pres.step !== ST.HAT && !renderer.xr.isPresenting) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
+    if (enableAfter && vis.enabled && !vis.palmMode && !hatStep(pres.step) && !renderer.xr.isPresenting) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
   } catch (e) {
     vis.status = 'error';
     reportError('人物モード', e);
@@ -810,6 +810,10 @@ function runGesture(ts) {
     rackHands(hands, hands.map((_, i) => { const g = r.gestures && r.gestures[i] && r.gestures[i][0]; return g && g.score > 0.6 ? g.categoryName : 'None'; }));
     return;
   }
+  if (pres.step === ST.MAGIC && state.mode === 'present') {   // 魔法の帽子：帽子をかぶった人の手だけが魔法を使える（グーでは外れない）
+    magicHands(hands, hands.map((_, i) => { const g = r.gestures && r.gestures[i] && r.gestures[i][0]; return g && g.score > 0.6 ? g.categoryName : 'None'; }));
+    return;
+  }
   trackFingertips(hands, performance.now());
   let global = null;   // 人を特定しないジェスチャー（パー・グッド）
   const seenPalms = new Set();
@@ -855,6 +859,8 @@ const HAT_MODELS = [
   { id: 'mdl_prop_hat_beret_v01', name: 'ベレー帽', ...hatFit(2.0, 0.2, 0.33) },
   { id: 'mdl_prop_hat_fisherman_v01', name: '漁師帽', person: true, silWidth: 2.05, silLift: 0.35, widthFactor: 2.25, lift: 0.8, faceWidth: 2.05, faceLift: 0.15, faceBack: 0.32, tilt: 10 }
 ].map(d => ({ ...d, url: `models/${d.id}.glb` }));
+// 魔法の帽子（シーン3-2）。コードで作る。url にGLBの場所を書くと、そのモデルに差し替わる（例：url: 'models/○○.glb'）
+const WIZARD_HAT = { id: 'wizard_hat', name: '魔法の帽子', url: null, make: makeWizardHat, ...hatFit(2.2, 0.44, 0.3), lift: 0.62, faceLift: 0.04 };
 // 頭の輪郭に合わせた値（w：幅、lift：下げ幅）から、顔・骨格で合わせるときの値も決める
 function hatFit(w, lift, back) { return { silWidth: w, silLift: lift, widthFactor: w * 1.12, lift: 0.8, faceWidth: w, faceLift: 0.15, faceBack: back, tilt: 10 }; }
 const hatCanvas = $('hats');
@@ -882,10 +888,9 @@ async function loadRetry(url, tries = 3) {
 }
 // 帽子を1つ読み込む（2回目からは、読み込み済みのものを使う）
 function getHat(id) {
-  const def = HAT_MODELS.find(d => d.id === id);
+  const def = id === WIZARD_HAT.id ? WIZARD_HAT : HAT_MODELS.find(d => d.id === id);
   if (!def) return Promise.resolve(null);
-  return hats.files[id] = hats.files[id] || loadRetry(def.url).then(g => {
-    const obj = g.scene;
+  return hats.files[id] = hats.files[id] || (def.url ? loadRetry(def.url).then(g => g.scene) : Promise.resolve().then(def.make)).then(obj => {
     const box = new THREE.Box3().setFromObject(obj);
     const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
     obj.position.set(-c.x, -box.min.y, -c.z + (def.shiftZ || 0) * size.z);   // 底面の中心を原点にする
@@ -920,7 +925,7 @@ function updateTracks(persons, now) {
     best.p = p; best.lastSeen = now; used.add(best);
   }
   for (let i = tracks.length - 1; i >= 0; i--) {
-    if (now - tracks[i].lastSeen > 1500) { if (tracks[i].hatObj) hatScene.remove(tracks[i].hatObj); tracks.splice(i, 1); }
+    if (now - tracks[i].lastSeen > 1500) { dropMorph(tracks[i]); if (tracks[i].hatObj) hatScene.remove(tracks[i].hatObj); tracks.splice(i, 1); }
   }
 }
 
@@ -1002,11 +1007,11 @@ function attachHat(t, proto) {
   t.hatAppear = performance.now() / 1000; t.removing = false;
   hatScene.add(t.hatObj);
 }
-function clearHats() { for (const t of tracks) { if (t.hatObj) hatScene.remove(t.hatObj); } tracks.length = 0; }
+function clearHats() { for (const t of tracks) { dropMorph(t); if (t.hatObj) hatScene.remove(t.hatObj); } tracks.length = 0; }
 function removeHat(t) { t.removing = true; t.removeAt = performance.now() / 1000; }
 
 function renderHats() {
-  if (pres.step === ST.HAT && state.mode === 'present') updateHatStage();
+  if (hatStep(pres.step) && state.mode === 'present') updateHatStage();
   const vr = videoRect();
   const now = performance.now() / 1000;
   if (vr) {
@@ -1103,20 +1108,31 @@ const HAT_SCENE = {
   resendSec: 2,      // 「代表者の帽子」を参加者に配り直す間隔（直接つながっている人だけ）
 };
 // id：代表者の帽子（null はなし）、pick：代表者とみなしている人、aim：代表者がいる向き（null は正面）
-const hatShow = { id: null, pick: null, aim: null, pinned: false, rivalAt: 0, rival: null };
+const hatShow = { id: null, pick: null, aim: null, pinned: false, rivalAt: 0, rival: null, changed: false };   // changed：魔法の帽子に変わる光を、もう見せたか
 const rack = { items: [], held: null, mirror: false, timer: 0, light: new THREE.DirectionalLight(0xffffff, 0) };   // Surfaceの帽子の円。mirror：選び終わって、鏡を映しているか
 
 scene.add(rack.light, rack.light.target);   // 帽子を自分の側から照らす明かり（選ぶ間だけつける）
 
-// この段階に入るとき・出るとき
-function changeHatStage(on) {
-  clearHats(); clearPalms(); magic.hands = []; vis.persons = []; vis.hasMask = false;
-  hatShow.pick = null; hatShow.aim = null; hatShow.pinned = false;
+// 帽子・魔法の帽子の段階に入るとき・出るとき。2つの間を行き来するときは、かぶっている人をそのまま追いかける
+function changeHatStage(s, prev) {
+  const on = s === ST.HAT;
+  clearPalms(); magic.hands = []; clearFire();
+  if (!(hatStep(s) && hatStep(prev))) {
+    clearHats(); vis.persons = []; vis.hasMask = false;
+    hatShow.pick = null; hatShow.aim = null; hatShow.pinned = false;
+  }
+  hatShow.changed = false;
   for (const it of rack.items) pres.root.remove(it.obj);
   rack.items = []; clearTimeout(rack.timer); rack.light.intensity = on && !PARAM_AUDIENCE ? 2.2 : 0;
+  if (hatStep(s)) getHat(WIZARD_HAT.id);   // 先に作っておく
+  if (s === ST.MAGIC) {
+    if (!PARAM_AUDIENCE) { rack.mirror = true; rack.held = null; $('btnHatAgain').style.display = 'none'; useCamera('user'); }   // Surfaceは鏡のまま
+    return;
+  }
   if (!PARAM_AUDIENCE) {
     if (on) {
-      setRackMode(!!hatShow.id);   // もう選んであれば、鏡から始める
+      if (prev === ST.MAGIC && hatShow.id) { rack.mirror = true; $('btnHatAgain').style.display = 'block'; }   // 魔法の帽子から戻ったとき：鏡のまま、元の帽子に戻す
+      else setRackMode(!!hatShow.id);   // もう選んであれば、鏡から始める
       HAT_MODELS.forEach(async (def, i) => {
         const h = await getHat(def.id);
         if (!h || pres.step !== ST.HAT || rack.items.some(it => it.id === def.id)) return;
@@ -1213,11 +1229,187 @@ function pinWearer(t) { hatShow.pick = t; hatShow.pinned = true; const vr = vide
 async function wearHat(t, id) {
   if ((t.wearId || null) === id) return;
   t.wearId = id;
+  dropMorph(t);
   if (!id) { if (t.hatObj) removeHat(t); return; }
   const h = await getHat(id);
   if (!h) return;
   if (t.wearId !== id || !tracks.includes(t)) return;
-  attachHat(t, h);
+  t.morph = null;
+  if (id === WIZARD_HAT.id && !hatShow.changed) t.morph = { at: performance.now() - (t.hatObj ? 0 : MAGIC_SCENE.changeSec * 500), hat: h };   // 光に包まれて変わる（帽子がなければ、光の中から現れる）
+  else attachHat(t, h);
+}
+
+// ===== シーン3-2「魔法の帽子」：代表者の帽子が光って魔法使いの帽子に変わり、その人の手だけが魔法を使える =====
+const MAGIC_SCENE = {
+  changeSec: 1.4,     // 帽子が光って変わる長さ
+  chargeSec: 0.35,    // 魔法陣が出てから、火球が飛び出すまで
+  flySec: 1.0,        // 火球が画面まで飛んでくる長さ
+  flashSec: 0.55, flash: 0.6,    // 当たったときの光の長さと強さ（まぶしすぎないよう、1回だけふわっと光る）
+  shakeSec: 0.45, shake: 12,     // 画面の揺れの長さと大きさ（ピクセル）
+  maxBalls: 3,        // 同時に飛ぶ火球の数（重い端末では1つ）
+  sparks: 90, sparksLow: 30,     // 魔法陣から散る光の粒の数（重い端末では少なくする）
+  slowFrame: 0.04,    // 1コマの描画の平均がこの秒数を超えたら、重い端末とみなす
+  keepMs: 500,        // 持ち主の判定が一瞬とぎれても、同じ手とみなす長さ（ミリ秒）
+  colors: { gold: ['#fffbe0', '#ffc22e', '#e0560a'], blue: ['#f2fbff', '#58b4ff', '#2438e0'] }   // 火球の色（中心・中ほど・外側）。時計回り：金、反時計回り：青
+};
+const calmMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;   // 端末の設定で「動きを減らす」にしている人には、揺れと強い光を出さない
+
+// 帽子の布の模様（濃い紫〜紺に、金の星と月）
+function wizardTexture() {
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512;
+  const c = cv.getContext('2d'), g = c.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, '#5a2fb0'); g.addColorStop(0.5, '#3a1f86'); g.addColorStop(1, '#1d1554'); c.fillStyle = g; c.fillRect(0, 0, 1024, 512);
+  const rnd = ((a) => () => (a = (a * 16807) % 2147483647) / 2147483647)(77);
+  c.fillStyle = '#ffd24a'; c.shadowColor = '#ffb300'; c.shadowBlur = 10;
+  for (let row = 0; row < 4; row++) for (let i = 0; i < 6 - row; i++) {
+    const n = 6 - row, x = (i + 0.5 + (row % 2) * 0.5 + (rnd() - 0.5) * 0.3) / n * 1024 % 1024, y = 395 - row * 105 + (rnd() - 0.5) * 34, big = 19 + rnd() * 9;
+    const wide = 0.725 / (y / 512);   // 上ほど細くなる形に巻き付けるので、その分だけ横に広げて描いておく
+    c.save(); c.translate(x, y); c.scale(wide * 2.0 / 1.4, 1);
+    if ((i + row) % 4 === 3) { c.beginPath(); c.arc(0, 0, big, 0.5, 5.2); c.arc(big * 0.42, -big * 0.15, big * 0.78, 4.9, 0.75, true); c.fill(); }   // 三日月
+    else drawStar(c, 0, 0, big, rnd() * 6);
+    c.restore();
+  }
+  c.shadowBlur = 4; c.fillStyle = '#fff3c4';
+  for (let i = 0; i < 150; i++) { c.globalAlpha = 0.3 + rnd() * 0.6; c.beginPath(); c.arc(rnd() * 1024, rnd() * 512, 1 + rnd() * 2.4, 0, 7); c.fill(); }
+  const tx = new THREE.CanvasTexture(cv); tx.colorSpace = THREE.SRGBColorSpace; tx.wrapS = THREE.RepeatWrapping; tx.anisotropy = 4;
+  return tx;
+}
+// 魔法使いの帽子：波打つつば、先が折れたとんがり、金の帯と星の飾り（つばの半径が1）
+function makeWizardHat() {
+  const hat = new THREE.Group(), SEG = 56;
+  // とんがりの芯の線。上に行くほど横に曲がり、先が折れて垂れる
+  const axis = new THREE.CatmullRomCurve3([[0, 0.02, 0], [0, 0.45, 0], [0.03, 0.9, -0.03], [0.13, 1.28, -0.08], [0.36, 1.53, -0.12], [0.63, 1.5, -0.12], [0.8, 1.32, -0.1]].map(p => new THREE.Vector3(...p)));
+  const tube = (u0, u1, n, rad) => {
+    const pos = [], uv = [], idx = [], X = new THREE.Vector3(0, 0, 1);
+    for (let i = 0; i <= n; i++) {
+      const u = u0 + (u1 - u0) * i / n, p = axis.getPointAt(u), d = axis.getTangentAt(u), a = new THREE.Vector3().crossVectors(d, X).normalize(), b = new THREE.Vector3().crossVectors(a, d).normalize();
+      for (let k = 0; k <= SEG; k++) {
+        const th = k / SEG * Math.PI * 2, q = rad(u, th);
+        pos.push(p.x + (a.x * Math.sin(th) + b.x * Math.cos(th)) * q, p.y + (a.y * Math.sin(th) + b.y * Math.cos(th)) * q, p.z + (a.z * Math.sin(th) + b.z * Math.cos(th)) * q);
+        uv.push(k / SEG, u);
+      }
+    }
+    for (let i = 0; i < n; i++) for (let k = 0; k < SEG; k++) { const a = i * (SEG + 1) + k, b = a + SEG + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+  };
+  // 太さ。布のしわを、ゆるい波で付ける
+  const body = (u, th) => Math.max(0.012, 0.57 * Math.pow(1 - u, 0.92) * (1 + 0.05 * Math.sin(u * 34 + Math.sin(th * 2) * 1.1) * smooth(0.2, 0.5, u)) + 0.02 * Math.sin(u * 9));
+  const cloth = new THREE.MeshStandardMaterial({ map: wizardTexture(), roughness: 0.78, side: THREE.DoubleSide });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xffc933, emissive: 0x8a5200, emissiveIntensity: 0.55, roughness: 0.32, metalness: 0.35, side: THREE.DoubleSide });
+  const plain = new THREE.MeshStandardMaterial({ color: 0x2a1a6e, roughness: 0.8, side: THREE.DoubleSide });
+  hat.add(new THREE.Mesh(tube(0, 1, 60, body), cloth), new THREE.Mesh(tube(0.035, 0.125, 4, (u, th) => body(u, th) + 0.022), gold));
+  // つば
+  const bp = [], bi = [], rim = [], rows = 10, wave = (th, q) => (0.075 * Math.sin(th * 3 + 0.6) + 0.04 * Math.sin(th * 2)) * q * q - 0.05 * q * q;
+  for (let i = 0; i <= rows; i++) for (let k = 0; k <= SEG; k++) { const q = i / rows, th = k / SEG * Math.PI * 2, rr = 0.5 + 0.5 * q; bp.push(Math.sin(th) * rr, 0.02 + wave(th, q), Math.cos(th) * rr); }
+  for (let i = 0; i < rows; i++) for (let k = 0; k < SEG; k++) { const a = i * (SEG + 1) + k, b = a + SEG + 1; bi.push(a, b, a + 1, b, b + 1, a + 1); }
+  const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3)); bg.setIndex(bi); bg.computeVertexNormals();
+  for (let k = 0; k < SEG; k++) { const th = k / SEG * Math.PI * 2; rim.push(new THREE.Vector3(Math.sin(th), 0.02 + wave(th, 1), Math.cos(th))); }
+  hat.add(new THREE.Mesh(bg, plain), new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim, true), 90, 0.02, 6, true), gold));
+  // 帯の正面の星
+  const sh = new THREE.Shape(); for (let i = 0; i < 10; i++) { const q = i % 2 ? 0.075 : 0.165, a = i * Math.PI / 5; sh[i ? 'lineTo' : 'moveTo'](Math.sin(a) * q, Math.cos(a) * q); }
+  const star = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 }), gold);
+  star.position.set(0, 0.17, 0.57); star.rotation.x = -0.18; hat.add(star);
+  return hat;
+}
+
+// 帽子が変わるときの光（帽子の手前に重ねる）
+const fire = { balls: [], flashAt: 0, flashColor: 'gold', glowTex: null, flash: null, geo: new THREE.PlaneGeometry(1, 1) };
+function glowTexture() {
+  if (fire.glowTex) return fire.glowTex;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.3, 'rgba(255,246,205,0.95)'); g.addColorStop(0.6, 'rgba(255,214,110,0.4)'); g.addColorStop(1, 'rgba(200,140,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+  return fire.glowTex = new THREE.CanvasTexture(cv);
+}
+function updateMorph(t, now) {
+  const m = t.morph, S = t.smooth, k = (now - m.at) / 1000 / MAGIC_SCENE.changeSec;
+  if (k >= 0.5 && !m.swapped) { m.swapped = true; attachHat(t, m.hat); t.smooth = S; }
+  if (t.smooth) {
+    if (!m.glow) { m.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthTest: false })); m.glow.renderOrder = 20; hatScene.add(m.glow); }
+    const w = t.smooth.w, g = Math.sin(Math.PI * clamp01(k));
+    m.glow.position.set(t.smooth.x, -t.smooth.y + w * 0.35, 1200); m.glow.scale.setScalar(w * (1.2 + 1.5 * g)); m.glow.material.opacity = Math.pow(g, 0.6);
+    if (m.swapped && !m.burst) { m.burst = true; burstSparks(t.smooth.x, t.smooth.y - w * 0.35, true); }
+  }
+  if (k >= 1) { dropMorph(t); hatShow.changed = true; }
+}
+function dropMorph(t) { if (t.morph && t.morph.glow) { hatScene.remove(t.morph.glow); t.morph.glow.material.dispose(); } t.morph = null; }
+
+// 火球：魔法陣の中心から、画面を見ている人に向かって飛んでくる
+const FIRE_FRAG = `
+  varying vec2 vUv; uniform float uT, uA, uSeed; uniform vec3 uC0, uC1, uC2;
+  float h(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+  float n(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }
+  void main() {
+    vec2 q = vUv * 2.0 - 1.0; float r = length(q); if (r > 1.0) discard;
+    vec2 d = q / max(r, 0.001);
+    float f = n(vec3(d * 2.6 + uSeed, r * 3.2 - uT * 4.0)) * 0.6 + n(vec3(d * 6.0 - uSeed, r * 6.0 - uT * 7.0)) * 0.4;
+    float e = 1.0 - r * 1.12 - (f - 0.25) * 0.62 * smoothstep(0.15, 0.8, r);
+    float swirl = n(vec3(q * 4.0, uT * 2.0 + uSeed));
+    vec3 c = mix(uC2, uC1, smoothstep(0.04, 0.34, e + swirl * 0.1)); c = mix(c, uC0, smoothstep(0.5, 1.05, e + (swirl - 0.4) * 0.5));
+    gl_FragColor = vec4(c, smoothstep(0.0, 0.16, e) * uA);
+  }`;
+const fireLow = () => PARAM_LITE || magic.frame > MAGIC_SCENE.slowFrame;   // 重い端末か
+function castFireball(x, y, r, gold) {
+  if (fire.balls.length >= (fireLow() ? 1 : MAGIC_SCENE.maxBalls)) return;
+  const [a, b, c] = MAGIC_SCENE.colors[gold ? 'gold' : 'blue'].map(v => ({ value: new THREE.Color().setStyle(v, THREE.LinearSRGBColorSpace) }));
+  const mesh = new THREE.Mesh(fire.geo, new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false,
+    uniforms: { uT: { value: 0 }, uA: { value: 0 }, uSeed: { value: Math.random() * 9 }, uC0: a, uC1: b, uC2: c },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: FIRE_FRAG }));
+  mesh.renderOrder = 30; mesh.frustumCulled = false; mesh.visible = false; hatScene.add(mesh);
+  fire.balls.push({ x, y, r: Math.max(45, Math.min(r, 160)), gold, mesh, start: performance.now() + MAGIC_SCENE.chargeSec * 1000 });
+}
+function updateFire(now) {
+  const W = fx.width, H = fx.height, far = Math.max(W, H);
+  for (let i = fire.balls.length - 1; i >= 0; i--) {
+    const b = fire.balls[i], p = (now - b.start) / 1000 / MAGIC_SCENE.flySec;
+    if (p < 0) continue;
+    if (p >= 1) { dropBall(b); fire.balls.splice(i, 1); fire.flashAt = now; fire.flashGold = b.gold; continue; }
+    // 遠くから近づく見え方：距離が縮むほど、急に大きくなる
+    const end = b.r / (far * 0.85), near = 1 - (1 - end) * (1 - Math.pow(1 - p, 1.25)), size = b.r / near * smooth(-0.05, 0.12, p);
+    const px = b.x + (W / 2 - b.x) * p * p, py = b.y + (H / 2 - b.y) * p * p, u = b.mesh.material.uniforms;
+    b.mesh.visible = true; b.mesh.position.set(px, -py, 1500); b.mesh.scale.setScalar(size * 2.3); u.uT.value = (now - b.start) / 1000; u.uA.value = 1;
+    if (Math.random() < (fireLow() ? 0.25 : 0.8)) magic.sparks.push({ x: px, y: py, vx: (Math.random() - 0.5) * size * 5, vy: (Math.random() - 0.5) * size * 5, life: 0.7, max: 0.7, size: 3 + Math.random() * Math.min(10, size * 0.06), hue: b.gold ? 28 + Math.random() * 26 : 205 + Math.random() * 35, rot: 0 });
+  }
+  // 当たったときの光と揺れ
+  const f = fire.flashAt ? (now - fire.flashAt) / 1000 : 9, on = f < MAGIC_SCENE.flashSec;
+  if (on && !fire.flash) { fire.flash = new THREE.Mesh(fire.geo, new THREE.MeshBasicMaterial({ transparent: true, depthTest: false })); fire.flash.renderOrder = 40; hatScene.add(fire.flash); }
+  if (fire.flash) {
+    fire.flash.visible = on;
+    if (on) { fire.flash.material.color.set(fire.flashGold ? '#ffd76a' : '#8fcbff'); fire.flash.material.opacity = (calmMotion ? 0.2 : MAGIC_SCENE.flash) * Math.pow(1 - f / MAGIC_SCENE.flashSec, 1.6); fire.flash.position.set(W / 2, -H / 2, 1600); fire.flash.scale.set(W * 1.1, H * 1.1, 1); }
+  }
+  shakeScreen(f < MAGIC_SCENE.shakeSec && !calmMotion ? MAGIC_SCENE.shake * (1 - f / MAGIC_SCENE.shakeSec) : 0, now);
+}
+// カメラの映像と3Dを、まとめて少し揺らす（端が見えないよう、その間だけわずかに拡大する）
+let shaking = false;
+function shakeScreen(a, now) {
+  if (!a && !shaking) return;
+  shaking = a > 0;
+  for (const el of [ui.cam, ui.canvas, fx, hatCanvas]) {
+    el.style.translate = a ? `${(Math.sin(now * 0.071) * a).toFixed(1)}px ${(Math.cos(now * 0.093) * a).toFixed(1)}px` : '';
+    el.style.scale = a ? String(1 + 2.6 * a / Math.min(fx.width, fx.height)) : '';
+  }
+}
+function dropBall(b) { hatScene.remove(b.mesh); b.mesh.material.dispose(); }
+function clearFire() {
+  fire.balls.forEach(dropBall); fire.balls = []; fire.flashAt = 0; if (fire.flash) fire.flash.visible = false;
+  magic.effects = []; magic.sparks = []; magic.mine = []; shakeScreen(0, 0);
+}
+// 魔法の帽子の人の手だけに、水晶と魔法を使わせる
+function magicHands(hands, names) {
+  const now = performance.now(), who = hatShow.pick, seen = new Set();
+  const ready = who && who.hatObj && who.hatDef === WIZARD_HAT && !who.removing;
+  magic.mine = (magic.mine || []).filter(m => now - m.at < MAGIC_SCENE.keepMs);
+  const mine = !ready ? [] : hands.map((lm, i) => ({ lm, name: names[i] })).filter(({ lm }) => {
+    const owner = nearestTrackForHand(lm[0]), old = magic.mine.find(m => Math.hypot(m.x - lm[0].x, m.y - lm[0].y) < 0.13);
+    if (owner ? owner !== who : !old) return false;
+    if (old) Object.assign(old, { x: lm[0].x, y: lm[0].y, at: owner ? now : old.at }); else magic.mine.push({ x: lm[0].x, y: lm[0].y, at: now });
+    return true;
+  });
+  trackFingertips(mine.map(m => m.lm), now);
+  for (const m of mine) updatePalm(m.lm, m.name, seen);
+  forgetPalms(seen);
 }
 
 // Surface：認識した手で、円に並んだ帽子を選ぶ
@@ -1267,7 +1459,9 @@ function hatOnScreen(it) {
 // 毎回の描画：代表者の頭に帽子を乗せ、Surfaceでは円に並んだ帽子を動かす
 function updateHatStage() {
   const vr = videoRect(), now = performance.now();
-  if (vr) { const who = pickWearer(vr); for (const t of tracks) wearHat(t, t === who ? hatShow.id : null); }
+  if (vr) { const who = pickWearer(vr); for (const t of tracks) wearHat(t, t === who ? (pres.step === ST.MAGIC ? WIZARD_HAT.id : hatShow.id) : null); }
+  for (const t of tracks) if (t.morph) updateMorph(t, now);
+  if (pres.step === ST.MAGIC) updateFire(now);
   rack.light.position.copy(camera.position).add(new THREE.Vector3(0.2, 0.6, 1).applyQuaternion(camera.quaternion)); rack.light.target.position.copy(camera.position);
   for (const it of rack.items) {
     const held = rack.held && rack.held.it === it, show = !rack.mirror && (!hatShow.id || hatShow.id === it.id);
@@ -1297,7 +1491,7 @@ let tapAt = null;
 ui.canvas.addEventListener('pointerdown', (e) => { tapAt = { x: e.clientX, y: e.clientY }; });
 ui.canvas.addEventListener('pointerup', (e) => {
   const d = tapAt; tapAt = null;
-  if (!d || state.mode !== 'present' || pres.step !== ST.HAT || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
+  if (!d || state.mode !== 'present' || !hatStep(pres.step) || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) return;
   const vr = videoRect(); if (!vr) return;
   let best = null, bd = 1;
   for (const t of tracks) {
@@ -1534,7 +1728,7 @@ function drawPalmSparkles(ctx) {
 
 // ===== 魔法（指先をぐるぐる回すと発動）=====
 const MAGIC_TURNS = 1.2;          // 何周回したら発動するか
-const magic = { hands: [], effects: [], sparks: [], lastT: 0 };
+const magic = { hands: [], effects: [], sparks: [], lastT: 0, frame: 0.016, mine: [] };   // frame：1コマの描画にかかった時間の平均（秒）
 
 // 人差し指の先（手の骨格の8番）の軌跡を手ごとに記録する
 function trackFingertips(handsLm, now) {
@@ -1581,17 +1775,21 @@ function detectCircle(hd, now) {
   }
 }
 
-function castMagic(x, y, r, dir) {
-  const now = performance.now();
-  const gold = dir === 'cw';
-  magic.effects.push({ x, y, r: Math.max(r, 50), gold, start: now });
-  for (let i = 0; i < 90; i++) {
+function burstSparks(x, y, gold) {
+  for (let i = 0; i < (fireLow() ? MAGIC_SCENE.sparksLow : MAGIC_SCENE.sparks); i++) {
     const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 420;
     magic.sparks.push({
       x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 100, life: 1 + Math.random() * 0.8, max: 1.8,
       size: 4 + Math.random() * 8, hue: gold ? 40 + Math.random() * 20 : 200 + Math.random() * 80, rot: Math.random() * 6
     });
   }
+}
+function castMagic(x, y, r, dir) {
+  const now = performance.now();
+  const gold = (dir === 'cw') !== vis.mirror;   // 鏡（Surface）では回る向きが逆に映るので、参加者のスマホと同じ色になるようにそろえる
+  magic.effects.push({ x, y, r: Math.max(r, 50), gold, start: now });
+  burstSparks(x, y, gold);
+  if (pres.step === ST.MAGIC && state.mode === 'present') { castFireball(x, y, r, gold); return; }
   bounceAll();
   if (!gold) anim.rainbowUntil = performance.now() + 3000;
   showMsg(gold ? '✨ 星の魔法（時計回り）' : '🔮 光の魔法（反時計回り）', 1500);
@@ -1599,7 +1797,7 @@ function castMagic(x, y, r, dir) {
 
 function drawMagic(ctx) {
   const now = performance.now();
-  const dt = Math.min(0.05, (now - (magic.lastT || now)) / 1000); magic.lastT = now;
+  const dt = Math.min(0.05, (now - (magic.lastT || now)) / 1000); magic.lastT = now; magic.frame += (dt - magic.frame) * 0.04;
   ctx.save();
   // 指先の光の軌跡と、何周回ったかの目安の輪
   for (const hd of magic.hands) {
@@ -1705,6 +1903,7 @@ function drawPeopleFx() {
   const vr = videoRect();
   if (!vr) return;
   if (pres.step === ST.HAT && state.mode === 'present') { drawHatStage(fxCtx); return; }
+  if (pres.step === ST.MAGIC && state.mode === 'present') { drawPalmSparkles(fxCtx); drawMagic(fxCtx); return; }
   // 人の部分だけカメラ映像を上に描き直す → 3Dの立方体が人の後ろに隠れて見える
   if (vis.occlusion && vis.hasMask) {
     fxCtx.save();
@@ -1964,15 +2163,17 @@ const PRES_STEPS = [
   { name: 'ARとは①（右手を握るとVR、左手を握るとAR）' },
   { name: 'ARとは②（VRが消えてARだけ残る）' },
   { name: '帽子（代表者が選んでかぶる）' },
-  { name: '人物モード（次に「魔法の帽子」へ作り直す）' },
+  { name: '魔法の帽子（指で円を描くと火球、手を開くと水晶）' },
   { name: 'キャンパス模型（津島キャンパス 1/1000）' },
   { name: 'オブジェクトが周りに出現' },
   { name: 'フィナーレ' }
 ];
 // 段階の番号（段階を足すときはここと PRES_STEPS をそろえて直す）
-const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, HAT: 4, PERSON: 5, CAMPUS: 6, OBJECTS: 7, FINALE: 8 };
+const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, HAT: 4, MAGIC: 5, CAMPUS: 6, OBJECTS: 7, FINALE: 8 };
 // 人や手を認識する段階（手のひらにAR・VRを出す段階は palmModeFor で別に決める）
-function peopleStep(s) { return s === ST.HAT || s === ST.PERSON || s === ST.FINALE; }
+// 代表者の頭に帽子を乗せる段階（帽子・魔法の帽子）
+function hatStep(s) { return s === ST.HAT || s === ST.MAGIC; }
+function peopleStep(s) { return s === ST.HAT || s === ST.MAGIC || s === ST.FINALE; }
 // その段階で手のひらに出すもの：'arvr'＝左の手にAR・右の手にVR、'ar'＝ARだけ、null＝水晶（人物モード）
 function palmModeFor(s) { return s === ST.ARVR ? 'arvr' : s === ST.ARONLY ? 'ar' : null; }
 const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
@@ -2573,7 +2774,7 @@ function goStep(i, elapsed = 0) {
   const cubes = (x) => x === ST.OBJECTS || x === ST.FINALE;
   pres.items.forEach((it, k) => setVisible(it, cubes(s), cubes(s) && !cubes(prev) ? k * 0.35 : 0));
   const inXR = renderer.xr.isPresenting;
-  if (s === ST.PERSON && prev !== ST.PERSON && !inXR) showMsg('人物モード：チョキ✌️で帽子、手を開くと水晶、指でぐるぐる円を描くと魔法', 4000);
+  if (s === ST.MAGIC && prev !== ST.MAGIC && !inXR) showMsg('魔法の帽子をかぶった人は、指で円を描くと火球、手を開くと水晶', 6000);
   if (s === ST.ARVR && prev !== ST.ARVR && !inXR) showMsg('左手にAR、右手にVRの板が乗ります。右手を握るとVR（もう一度握ると別の景色）、左手を握るとARに戻ります', 7000);
   if ((s === ST.TITLE || s === ST.ARVR) && DEBUG_TITLE == null) loadVrFiles();   // VRの景色を裏で読み込んでおく
   // 手のひらに出すもの（AR・VRの文字か、水晶か）が変わるときは、出ているものをいったん片付ける
@@ -2581,7 +2782,7 @@ function goStep(i, elapsed = 0) {
   if ((newPalmMode === null) !== (vis.palmMode == null)) clearPalms();
   vis.palmMode = newPalmMode;
   if (newPalmMode) { clearHats(); magic.hands = []; vis.persons = []; vis.hasMask = false; }   // 手だけを認識する段階では、前に認識した人の形を残さない
-  if (s !== prev && (s === ST.HAT || prev === ST.HAT)) changeHatStage(s === ST.HAT);
+  if (s !== prev && (hatStep(s) || hatStep(prev))) changeHatStage(s, prev);
   if (s === ST.STANDBY) hatShow.id = null;
   if (s === ST.ARVR && !PARAM_AUDIENCE && DEBUG_TITLE == null) HAT_MODELS.forEach(d => getHat(d.id));   // 発表者は、帽子を前もって読み込んでおく
   if (peopleStep(s) || newPalmMode) {   // 参加者のスマホでも人物モード（手の認識）を動かす
