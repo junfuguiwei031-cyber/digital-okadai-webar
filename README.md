@@ -6,6 +6,7 @@
 ## ファイル
 - `index.html`：アプリ本体（1ファイル。three.js はインターネットから読み込む）
 - `models/`：3Dモデル（GLB）。帽子2つ（`mdl_prop_hat_santa_v01.glb`、`mdl_prop_hat_fisherman_v01.glb`）。漁師帽はテクスチャを1024pxに縮小済み。マスコットとキャンパス模型は下の「3Dモデルと出典」を参照
+- `vr/`：「ARとは①」でVRに切り替えたときの360°画像（JPG、横4096×縦2048）。出典は下の「VRの景色と出典」を参照
 - `spots.json`：地点データ（Unity版と同じ形式。置かない場合は内蔵のテストデータを使う）
 
 ## まずPCで動作確認
@@ -37,7 +38,7 @@
 - 発表者：`https://junfuguiwei031-cyber.github.io/digital-okadai-webar/?mode=present` を開き、「プレゼンモードを始める」
 - 段階は「次へ▶」ボタン、または → / PageDown / スペース（プレゼン用リモコンも可）で進める。← / PageUp で戻る
   1. スタンバイ（カメラ映像のみ） 2. タイトルの演出（約32秒。下の「タイトルの演出」を参照）
-  3. ARとは①：両手のひらに「AR（拡張現実）」「VR（仮想現実）」の板が乗る（画面の左の手にAR・右の手にVR。手が映っていないときは正面の左右に浮かぶ）
+  3. ARとは①：両手のひらに「AR（拡張現実）」「VR（仮想現実）」の板が乗る（画面の左の手にAR・右の手にVR。手が映っていないときは正面の左右に浮かぶ）。板が乗った手を握ると、その世界に切り替わる（下の「ARとVRの切り替え」を参照）
   4. ARとは②：VRがはじけて消え、ARだけ残る
   5. マスコット「桃陰」が正面に登場（高さ0.6m）
   6. キャンパス模型（津島キャンパス 1/1000）が正面に出て、6つの建物の名前と出典が出る
@@ -65,11 +66,20 @@
 - 重い端末では、星の数を自動で減らす。URLに `&lite=1` を付けると最初から減らす
 - 確認用：URLに `?debugTitleTime=12` を付けると、12秒の場面で止めて表示する（`&debugYaw=90` で右、`&debugPitch=-60` で下を向く）
 
+### ARとVRの切り替え（「ARとは①」の段階）
+- VRの板が乗った手を約0.5秒握る：握った手から円が広がり、カメラの映像が消えて、周りが全部360°の景色になる。スマホを動かすと見回せる（傾きセンサーがない端末はドラッグ）
+- ARの板が乗った手を約0.5秒握る：現実の部屋に戻る
+- VRの間は自分の手が見えないので、手の場所に光の印と板が出る
+- VRに入るたびに、直前とは違う景色がランダムに出る。切り替えは各自の自由で、ほかの端末とは同期しない。次の段階に進むと、自動でARに戻る
+- 景色の画像（5枚で約7.5MB）は、タイトルの段階から裏で読み込む
+- 握る長さや景色の一覧は、`index.html` の先頭のほうの `VR_SCENE` を書きかえると変えられる。景色を足すときは、横4096×縦2048のJPGを `vr/` に置き、`views` に1行足す。`front` は、画像のどこを正面にするか（左端0〜右端1）
+
 ## ゴーグル（Meta Quest 3）で見る
 - Questのブラウザで参加者用URL（QRの中身）を開き、「プレゼンモードを始める」→「ARを始める」→ 右下の「🥽 ゴーグルで見る」を押す（ボタンはゴーグルで開いたときだけ出る）
 - 現実の映像（パススルー）の上に3Dが重なる。段階は発表者（Surface）と同期する。表示を始めたときに向いている方向が正面になる
 - 視線の少し下に、段階・同期の状態・見えている手の本数・版名の小さな板がついてくる
 - 「ARとは」の段階では、ハンドトラッキングで手のひらの上（手のひらから10cm）にAR・VRの板が乗る。かぶっている人から見て左の手にAR・右の手にVR。コントローラーを持っているなど手が見えないときは、正面の左右に浮かぶ
+- 「ARとは①」では、板が乗った手を握るとAR・VRが切り替わる（VRでは360°の景色が現実の映像を覆う）
 - Questではカメラの映像をプログラムで読めないため、人物モード（帽子・水晶・魔法・人の後ろに隠す表現）は動かない
 - やめるときはQuestのメニューボタンで抜ける（ページに戻ると「ゴーグルで見る」がまた出る）
 - Questがなくても、PCのChromeに拡張機能「Immersive Web Emulator」を入れると、Quest 3と手の動きを真似て試せる
@@ -97,6 +107,17 @@
 
 ## 見た目を増やすとき
 `index.html` の `MODEL_FACTORIES` に、モデルIDと見た目を作る関数を追加する。GLBモデルは `GLB_MODELS` にファイルの場所も書き、`makeGlbModel(モデルID)` を使う。
+
+## VRの景色と出典
+すべて [Poly Haven](https://polyhaven.com/)（CC0。クレジットは必須ではない）。EXR（4K）の明るさを画面向けに整えて、JPGに変換した。EXRの原本（`VR Background/`）は大きいのでリポジトリに入れない。
+
+| ファイル | 名前・入手元 | 作者 |
+| --- | --- | --- |
+| `vr/autumn_ground.jpg` | [Autumn Ground](https://polyhaven.com/a/autumn_ground) | Greg Zaal |
+| `vr/moon_lab.jpg` | [Moon Lab](https://polyhaven.com/a/moon_lab) | Greg Zaal |
+| `vr/old_room.jpg` | [Old Room](https://polyhaven.com/a/old_room) | Sergej Majboroda |
+| `vr/snowy_field.jpg` | [Snowy Field](https://polyhaven.com/a/snowy_field) | Andreas Mischok |
+| `vr/treetop_balcony.jpg` | [Treetop Balcony](https://polyhaven.com/a/treetop_balcony) | Dimitrios Savva、Jarod Guest |
 
 ## 3Dモデルと出典
 単位はメートル、底面の中心が原点、上が +Y（glTF の標準）。圧縮（Draco・meshopt）は使っていない。

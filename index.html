@@ -170,7 +170,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-title4';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-scene2';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -242,6 +242,22 @@ const TITLE_SCENE = {
   cameraDim: 0.55,       // この段階の間のカメラ映像の明るさ（1で暗くしない）
   // BGM。file：曲の場所（なければ音なしで進む）、startAt：曲の何秒目から鳴らすか、volume：大きさ（0〜1）、fadeFrom〜fadeTo：小さくして止める秒数
   bgm: { file: '', startAt: 0, volume: 0.8, fadeFrom: 26, fadeTo: 32 },
+};
+
+// ===== シーン2「ARとは①」のARとVRの切り替えの設定 =====
+const VR_SCENE = {
+  holdSec: 0.5,      // 板が乗った手を、何秒握り続けたら切り替えるか
+  restSec: 1.5,      // 切り替えたあと、次の切り替えを受け付けない長さ
+  openSec: 0.6,      // 握った手から円が広がって、画面全体が変わるまでの長さ
+  // VRの景色（入るたびに、直前と違うものをランダムに選ぶ）。file：360°画像（横4096×縦2048のJPG）の場所
+  // front：正面に来る場所（画像の左端を0、右端を1としたときの横の位置）
+  views: [
+    { name: '秋の森', file: 'vr/autumn_ground.jpg', front: 0.60 },
+    { name: '月面の研究室', file: 'vr/moon_lab.jpg', front: 0.60 },
+    { name: '古い部屋', file: 'vr/old_room.jpg', front: 0.59 },
+    { name: '雪原', file: 'vr/snowy_field.jpg', front: 0.60 },
+    { name: '森の上のバルコニー', file: 'vr/treetop_balcony.jpg', front: 0.78 },
+  ],
 };
 
 // spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
@@ -1129,7 +1145,8 @@ function updatePalm(lm, name, seen, santa = false) {
   const fist = name === 'Closed_Fist' || shape.extended === 0;
   // ふつう：手を開いたら出す・閉じたら消す ／ サンタ帽の人：グー以外なら出す・グーのときだけ消す
   const open = santa ? !fist : shape.extended >= 4;
-  const closed = santa ? fist : shape.extended <= 1;
+  // 「ARとは①」では、握ると世界が切り替わるので、握っても板を消さない
+  const closed = vis.palmMode === 'arvr' ? false : santa ? fist : shape.extended <= 1;
   const now = performance.now();
   let pm = null, bd = 220;
   for (const p of palms) { if (seen.has(p)) continue; const d = Math.hypot(p.cx - cx, p.cy - cy); if (d < bd) { bd = d; pm = p; } }
@@ -1143,6 +1160,9 @@ function updatePalm(lm, name, seen, santa = false) {
     pm.closeStreak++; pm.openStreak = 0;
     if (pm.closeStreak >= 2 && pm.obj && !pm.removing) { pm.removing = true; pm.removeAt = now / 1000; }
   }
+  // 握っている間は、指が1本くらい伸びて見えても（認識のゆれ）握ったままとみなす
+  const grip = vis.palmMode === 'arvr' && pm.obj && !pm.removing && (fist || (pm.gripAt && shape.extended <= 1 && name !== 'Open_Palm'));
+  updateGrip(pm, grip, pm.kind, () => screenDir(cx, cy));
   return pm;
 }
 // AR・VRの文字を出す段階で、どの手に何を出すかを決める
@@ -1154,6 +1174,9 @@ function assignPalmKinds() {
   for (const p of palms) p.want = null;
   if (live.length >= 2) { live[0].want = 'AR'; live[live.length - 1].want = 'VR'; }
   else if (live.length === 1) live[0].want = live[0].cx < window.innerWidth / 2 ? 'AR' : 'VR';
+  // 握っている途中の手は、画面の反対側へ動いても板を変えない（もう片方の手は、残りの板にする）
+  const held = live.find(p => p.gripAt && (p.kind === 'AR' || p.kind === 'VR'));
+  if (held) for (const p of live) if (p.want) p.want = p === held ? held.kind : held.kind === 'AR' ? 'VR' : 'AR';
   if (vis.palmMode === 'ar') for (const p of palms) if (p.want === 'VR') p.want = null;
 }
 
@@ -1448,6 +1471,7 @@ function drawPeopleFx() {
     fxCtx.restore();
   }
   drawPalmSparkles(fxCtx);
+  drawHandMarks(fxCtx);
   drawMagic(fxCtx);
 }
 
@@ -1663,7 +1687,7 @@ const pres = {
 const PRES_STEPS = [
   { name: 'スタンバイ（カメラ映像のみ）' },
   { name: 'タイトルが現れる' },
-  { name: 'ARとは①（両手のひらにAR・VR）' },
+  { name: 'ARとは①（AR・VRの手を握ると切り替わる）' },
   { name: 'ARとは②（VRが消えてARだけ残る）' },
   { name: 'マスコット登場' },
   { name: 'キャンパス模型（津島キャンパス 1/1000）' },
@@ -2118,6 +2142,7 @@ function buildPresentation() {
   pres.particles = { pts, geo, N, life: new Float32Array(N), vel: new Float32Array(N * 3), next: 0 };
   for (let i = 0; i < N; i++) geo.attributes.position.array[i * 3 + 1] = -9999;
   buildArVrLabels();
+  buildVr();
   buildShowModels();
   buildTitleScene();
 }
@@ -2271,12 +2296,13 @@ function goStep(i, elapsed = 0) {
   pres.items.forEach((it, k) => setVisible(it, s >= ST.OBJECTS, s >= ST.OBJECTS && prev < ST.OBJECTS ? k * 0.35 : 0));
   const inXR = renderer.xr.isPresenting;
   if (s >= ST.PERSON && prev < ST.PERSON && !inXR) showMsg('人物モード：チョキ✌️で帽子、手を開くと水晶、指でぐるぐる円を描くと魔法', 4000);
-  if (s === ST.ARVR && prev !== ST.ARVR && !inXR) showMsg('手のひらを開いてカメラに映すと、AR・VRの文字が乗ります', 4000);
+  if (s === ST.ARVR && prev !== ST.ARVR && !inXR) showMsg('手のひらをカメラに映すと、AR・VRの板が乗ります。VRの手を握るとVR、ARの手を握るとARに戻ります', 7000);
+  if ((s === ST.TITLE || s === ST.ARVR) && DEBUG_TITLE == null) loadVrFiles();   // VRの景色を裏で読み込んでおく
   // 手のひらに出すもの（AR・VRの文字か、水晶か）が変わるときは、出ているものをいったん片付ける
   const newPalmMode = palmModeFor(s);
   if ((newPalmMode === null) !== (vis.palmMode == null)) clearPalms();
   vis.palmMode = newPalmMode;
-  if (newPalmMode) { clearHats(); magic.hands = []; }
+  if (newPalmMode) { clearHats(); magic.hands = []; vis.persons = []; vis.hasMask = false; }   // 手だけを認識する段階では、前に認識した人の形を残さない
   if (s >= ST.PERSON || newPalmMode) {   // 参加者のスマホでも人物モード（手の認識）を動かす
     if (!vis.pose && vis.status !== 'loading') loadVision(true);
     else if (vis.pose) { vis.enabled = true; updatePersonButtons(); }
@@ -2334,6 +2360,7 @@ function updatePresentation() {
   updateShowModels(now);
   updateTitleScene(dt, now);
   updateArVr(dt, now);
+  updateVr();
   updateParticles(dt);
 }
 
@@ -2346,7 +2373,14 @@ function buildArVrLabels() {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: arvrTexture(kind), transparent: true, depthTest: false, depthWrite: false }));
     sp.renderOrder = 10; sp.visible = false; sp.scale.setScalar(0.001);
     scene.add(sp);
-    arvr.labels[kind] = { sprite: sp, k: 0, wanted: false, ready: false, onHand: false };
+    const cv = document.createElement('canvas'); cv.width = cv.height = 128;   // 手の光の印（ゴーグル用）
+    const ctx = cv.getContext('2d'), g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.3, ARVR_STYLE[kind].c1); g.addColorStop(1, ARVR_STYLE[kind].c1 + '00');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const mark = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+    mark.renderOrder = 9; mark.visible = false; scene.add(mark);
+    arvr.labels[kind] = { sprite: sp, mark, k: 0, wanted: false, ready: false, onHand: false };
   }
 }
 
@@ -2361,7 +2395,7 @@ function xrPalms() {
     const center = w.getWorldPosition(new THREE.Vector3()).lerp(mp.getWorldPosition(new THREE.Vector3()), 0.5);
     const normal = new THREE.Vector3(0, -1, 0).applyQuaternion(m.getWorldQuaternion(new THREE.Quaternion()));
     const side = camera.worldToLocal(center.clone()).x;   // かぶっている人から見て左（マイナス）か右か
-    out.push({ center, normal, side });
+    out.push({ center, normal, side, hand });
   }
   return out.sort((a, b) => a.side - b.side);
 }
@@ -2374,6 +2408,17 @@ function updateArVr(dt, now) {
     const ps = xrPalms();
     if (ps.length >= 2) { hands.AR = ps[0]; hands.VR = ps[ps.length - 1]; }
     else if (ps.length === 1) hands[ps[0].side < 0 ? 'AR' : 'VR'] = ps[0];
+    // 握っている途中の手は、反対側へ動いても板を変えない
+    for (const [kind, other] of [['AR', 'VR'], ['VR', 'AR']]) {
+      const H = hands[kind];
+      if (H && H.hand.gripAt && H.hand.gripKind === other) { const o = hands[other]; hands[other] = H; if (o) hands[kind] = o; else delete hands[kind]; break; }
+    }
+    for (const kind of ['AR', 'VR']) {
+      const H = hands[kind]; if (!H) continue;
+      const grip = s === ST.ARVR && arvr.labels[kind].k > 0.5 && xrFist(H.hand);
+      if (grip && !H.hand.gripAt) H.hand.gripKind = kind;
+      updateGrip(H.hand, grip, kind, () => H.center.clone().sub(camera.position).normalize());
+    }
   }
   for (const kind of ['AR', 'VR']) {
     const L = arvr.labels[kind];
@@ -2400,8 +2445,165 @@ function updateArVr(dt, now) {
     }
     if (!L.ready || L.onHand !== !!H) { if (!L.ready) L.sprite.position.copy(target); L.ready = true; L.onHand = !!H; }
     L.sprite.position.lerp(target, H ? 0.5 : 0.12);
-    L.sprite.scale.setScalar(Math.max(0.001, size * easeOutBack(L.k)));
+    L.sprite.scale.setScalar(Math.max(0.001, size * easeOutBack(L.k) * (H ? 1 + 0.4 * (H.hand.gripK || 0) : 1)));   // 握っている間は板がふくらむ
   }
+  for (const kind of ['AR', 'VR']) {   // VRの間は、ゴーグルでも手の場所に光の印を出す
+    const m = arvr.labels[kind].mark, H = hands[kind];
+    m.visible = !!H && vr.on && s === ST.ARVR;
+    if (m.visible) { m.position.copy(H.center); m.scale.setScalar(0.1 + 0.06 * (H.hand.gripK || 0)); }
+  }
+}
+
+// ===== シーン2：握った手の世界（AR・VR）に切り替える =====
+// VR＝360°の画像を内側に貼った大きな球で、カメラの映像（ゴーグルでは現実の映像）を覆う。AR＝球を消す
+// 切り替えは端末ごとに自由で、ほかの端末には伝えない
+const vr = {
+  on: false, changedAt: -1e9, mesh: null, u: null,
+  files: new Map(),      // 読み込み済みの画像（圧縮されたまま持つので、メモリをあまり使わない）
+  loading: false, cur: null, next: null, preparing: false, readyAt: 0, reach: Math.PI
+};
+
+function buildVr() {
+  vr.u = { uMap: { value: null }, uCenter: { value: new THREE.Vector3(0, 0, -1) }, uAngle: { value: 0 }, uInside: { value: 1 } };
+  const geo = new THREE.SphereGeometry(500, 64, 40); geo.scale(-1, 1, 1);   // 内側から見る
+  vr.mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+    uniforms: vr.u, transparent: true, depthTest: false, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; varying vec3 vD; void main() { vUv = vec2(uv.x, 1.0 - uv.y); vD = mat3(modelMatrix) * position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    // uCenter（握った手の向き）から uAngle までの円の内側（戻るときは外側）だけを見せ、円のふちを光らせる
+    fragmentShader: `varying vec2 vUv; varying vec3 vD; uniform sampler2D uMap; uniform vec3 uCenter; uniform float uAngle; uniform float uInside;
+      void main() {
+        float a = acos(clamp(dot(normalize(vD), uCenter), -1.0, 1.0)) - uAngle;
+        float inside = 1.0 - smoothstep(-0.02, 0.02, a);
+        float show = mix(1.0 - inside, inside, uInside);
+        float rim = uAngle < 3.1 ? exp(-abs(a) * 28.0) : 0.0;
+        gl_FragColor = vec4(mix(texture2D(uMap, vUv).rgb, vec3(0.75, 0.9, 1.0), rim), max(show, rim));
+        #include <colorspace_fragment>
+      }`
+  }));
+  vr.mesh.renderOrder = -20; vr.mesh.frustumCulled = false; vr.mesh.visible = false;
+  scene.add(vr.mesh);
+}
+
+// 画像のファイルを1枚ずつ読み込んでおく（タイトルの段階から裏で始める）。並びは端末ごとにばらばら
+async function loadVrFiles() {
+  if (vr.loading) return;
+  vr.loading = true;
+  const list = VR_SCENE.views.filter(v => !vr.files.has(v)).sort(() => Math.random() - 0.5);
+  for (const v of list) {
+    try {
+      const res = await fetch(v.file);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      vr.files.set(v, await res.blob());
+    } catch (e) { console.warn('VRの景色を読み込めません', v.file, e); }
+  }
+  vr.loading = false;   // 読めなかったものは、次にこの段階へ来たときにもう一度試す
+}
+
+// 次に出す景色を1枚だけ選んで、すぐ出せるようにしておく
+async function prepareVrNext() {
+  if (vr.preparing || vr.next) return;
+  const list = [...vr.files.keys()].filter(v => !vr.cur || v !== vr.cur.view);
+  if (!list.length) return;
+  vr.preparing = true;
+  const view = list[Math.floor(Math.random() * list.length)];
+  try {
+    const bmp = await createImageBitmap(vr.files.get(view));
+    const tex = new THREE.Texture(bmp);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.generateMipmaps = false;
+    tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
+    renderer.initTexture(tex);
+    vr.next = { view, tex };
+  } catch (e) { console.warn('VRの景色を準備できません', view.file, e); vr.files.delete(view); }
+  vr.preparing = false;
+}
+function dropVr(slot) { const x = vr[slot]; if (!x) return; x.tex.dispose(); if (x.tex.image && x.tex.image.close) x.tex.image.close(); vr[slot] = null; }
+
+// 画面の場所（ピクセル）を、カメラから見た向きに直す
+function screenDir(x, y) {
+  return new THREE.Vector3(x / window.innerWidth * 2 - 1, 1 - y / window.innerHeight * 2, 0.5).unproject(camera).sub(camera.position).normalize();
+}
+
+// 手（hand：手ごとの記録）が握られ続けているかを数え、決めた長さになったら切り替える。getDir：手の向きを返す
+function updateGrip(hand, grip, kind, getDir) {
+  const now = performance.now();
+  if (grip) { if (!hand.gripAt || now - hand.gripSeen > 600) hand.gripAt = now; hand.gripSeen = now; }   // 手が消えていた間は数えない
+  else if (hand.gripAt && now - hand.gripSeen > 200) hand.gripAt = 0;   // 一瞬だけ見失っても、握ったままとみなす
+  hand.gripK = hand.gripAt && (kind === 'VR') !== vr.on ? clamp01((now - hand.gripAt) / (VR_SCENE.holdSec * 1000)) : 0;
+  if (grip && hand.gripK >= 1 && now - vr.changedAt > VR_SCENE.restSec * 1000) switchWorld(kind === 'VR', getDir());
+}
+
+function switchWorld(toVr, dir) {
+  if (toVr === vr.on) return;
+  if (toVr) {
+    if (!vr.next && !vr.cur) {
+      if (performance.now() - (vr.toldAt || -1e9) > 3000) { vr.toldAt = performance.now(); showMsg('VRの景色を読み込んでいます。少し待ってから、もう一度握ってください', 2500); }
+      return;
+    }
+    if (vr.next) { dropVr('cur'); vr.cur = vr.next; vr.next = null; }
+    vr.u.uMap.value = vr.cur.tex;
+  }
+  vr.on = toVr; vr.changedAt = performance.now();
+  // 円が画面のいちばん遠い角に届く角度（ゴーグルは真後ろまで）。画面の形が違っても、同じ長さで広がりきるようにする
+  const W = window.innerWidth, H = window.innerHeight;
+  vr.reach = renderer.xr.isPresenting ? Math.PI : Math.min(Math.PI, Math.max(...[[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => screenDir(x, y).angleTo(dir))) + 0.1);
+  vr.u.uCenter.value.copy(dir); vr.u.uInside.value = toVr ? 1 : 0;
+  if (pres.step === ST.ARVR && !renderer.xr.isPresenting) showMsg(toVr ? `VR：${vr.cur.view.name}　ARの手を握ると、現実の部屋に戻ります` : 'AR：現実の部屋に戻りました', 2500);
+}
+
+function updateVr() {
+  if (!vr.mesh) return;
+  const now = performance.now(), here = pres.step === ST.ARVR;
+  const k = clamp01((now - vr.changedAt) / (VR_SCENE.openSec * 1000));
+  if (!here && vr.on && k >= 1) { switchWorld(false, new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion)); return updateVr(); }   // ほかの段階に進んだら、ARに戻す
+  vr.u.uAngle.value = k >= 1 ? 4 : vr.reach * Math.pow(k, 1.6);   // 始めはゆっくり、だんだん速く広がる
+  vr.mesh.visible = !!vr.cur && (vr.on || k < 1);
+  if (vr.mesh.visible) {
+    vr.mesh.position.copy(camera.position);
+    vr.mesh.rotation.y = pres.root.rotation.y + (vr.cur.view.front - 0.75) * 2 * Math.PI;
+  }
+  if (here) {
+    if (!vr.readyAt) vr.readyAt = now + 1300;   // タイトルの宇宙が閉じ終わってから準備する
+    if (now > vr.readyAt && k >= 1) prepareVrNext();
+  } else {
+    vr.readyAt = 0;
+    if (!vr.mesh.visible) { dropVr('cur'); dropVr('next'); }   // 使わない段階では、メモリを空ける
+  }
+}
+
+// VRの間は自分の手が見えないので、手の場所に光の印を出す。握っている間は、輪が満ちていく
+function drawHandMarks(ctx) {
+  if (vis.palmMode !== 'arvr') return;
+  const t = performance.now() / 1000;
+  ctx.save();
+  for (const p of palms) {
+    if (!p.obj || p.removing || !p.smooth || (p.kind !== 'AR' && p.kind !== 'VR')) continue;
+    const x = p.smooth.x, R = p.smooth.s * 0.62, y = p.smooth.y + p.smooth.s * 0.61, st = ARVR_STYLE[p.kind];
+    if (vr.on) {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, R * (1 + 0.06 * Math.sin(t * 4)));
+      g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(0.25, st.c1); g.addColorStop(1, st.c1 + '00');
+      ctx.globalAlpha = 0.85; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R * 1.1, 0, Math.PI * 2); ctx.fill();
+    }
+    if (p.gripK > 0) {
+      ctx.globalAlpha = 1; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(6, R * 0.16);
+      ctx.strokeStyle = 'rgba(15,23,42,0.55)'; ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = st.c2; ctx.shadowColor = st.c1; ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.arc(x, y, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.gripK); ctx.stroke(); ctx.shadowBlur = 0;
+    }
+  }
+  ctx.restore();
+}
+
+// ゴーグルの手が握られているか：人差し指〜小指のうち3本以上で、指先が指の付け根より手首に近ければグー
+function xrFist(hand) {
+  const j = hand.joints || {}, w = j['wrist'];
+  if (!w) return false;
+  const at = (o) => o.getWorldPosition(new THREE.Vector3()), wp = at(w);
+  let bent = 0;
+  for (const f of ['index-finger', 'middle-finger', 'ring-finger', 'pinky-finger']) {
+    const tip = j[f + '-tip'], base = j[f + '-phalanx-proximal'];
+    if (tip && base && at(tip).distanceTo(wp) < at(base).distanceTo(wp) * 1.15) bent++;
+  }
+  return bent >= 3;
 }
 
 // ===== Meta Quest などのゴーグル（WebXR の immersive-ar：現実の映像の上に3Dを重ねる）=====
@@ -2446,7 +2648,7 @@ function drawXRPanel() {
     : sync.status;
   const nHands = xrPalms().length;
   ctx.font = '34px sans-serif'; ctx.fillStyle = '#cbd5e1';
-  ctx.fillText(`${syncText}　手 ${nHands}本　${APP_VERSION}`.slice(0, 48), 28, 142);
+  ctx.fillText(pres.step === ST.ARVR && nHands ? 'VRの手を握るとVR、ARの手を握るとARに戻ります' : `${syncText}　手 ${nHands}本　${APP_VERSION}`.slice(0, 48), 28, 142);
   P.tex.needsUpdate = true;
 }
 
