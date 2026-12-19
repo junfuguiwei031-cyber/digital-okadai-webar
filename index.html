@@ -57,6 +57,9 @@
   #qrBox canvas { width: min(70vw, 60vh); height: auto; image-rendering: pixelated; }
   #qrBox p { font-size: 13px; word-break: break-all; margin: 8px 0 0; white-space: pre-wrap; }
   #btnXR { position: fixed; right: 10px; bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); z-index: 7; display: none; width: auto; margin: 0; padding: 12px 16px; background: #0ea5e9; }
+  #credit { position: fixed; left: 8px; bottom: max(70px, calc(env(safe-area-inset-bottom) + 60px)); z-index: 5; display: none; max-width: calc(100% - 16px);
+    padding: 4px 8px; border-radius: 6px; background: rgba(15,20,30,0.72); color: #e2e8f0; font-size: 11px; line-height: 1.5; }
+  #credit a { color: #93c5fd; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
 </style>
 <script type="importmap">
@@ -104,6 +107,7 @@
   <div id="status2" class="row"></div>
 </div>
 
+<div id="credit">キャンパス模型　建物：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>／航空写真：出典 <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院ウェブサイト</a>（地理院タイル（空中写真）を加工して作成）</div>
 <div id="msg" class="panel"></div>
 <div id="err" class="panel" style="position:fixed;left:8px;right:8px;bottom:120px;z-index:9;display:none;font-size:12px;color:#fca5a5;white-space:pre-wrap;max-height:30vh;overflow:auto"></div>
 
@@ -127,6 +131,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ===== エラーを画面に表示（原因調査用）=====
 const errBox = document.getElementById('err');
@@ -156,7 +161,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-16-xr1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-model1';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -178,10 +183,43 @@ const DEFAULT_DATA = {
 };
 
 // ===== モデル対応表（モデルID → 見た目を作る関数）=====
-// 後で GLB を読み込むときは、ここに追加する。未登録のIDは赤い立方体になる。
+// 未登録のIDは赤い立方体になる。GLB は下の GLB_MODELS にも書く。
+const MASCOT_ID = 'mdl_chara_mascot_v01';
+const CAMPUS_ID = 'mdl_map_tsushima_campus_v01';
 const MODEL_FACTORIES = {
   mdl_marker_cube_v01: () => makeMarkerCube(0x3b82f6),
+  [MASCOT_ID]: () => makeGlbModel(MASCOT_ID, Math.PI),   // GLBの正面は +Z。地点の正面（-Z）に合わせて半回転する
+  [CAMPUS_ID]: () => makeGlbModel(CAMPUS_ID),            // GLBの北は -Z（地点と同じ）
 };
+
+// ===== GLB の読み込み（1回だけ読み、使うたびに複製する）=====
+const GLB_MODELS = {
+  [MASCOT_ID]: 'models/mdl_chara_mascot_v01.glb',
+  [CAMPUS_ID]: 'models/mdl_map_tsushima_campus_v01.glb',
+};
+// 鎧の金属は、映り込む景色がないと黒く見えるため、室内の明かりを映り込ませる
+let roomEnvTex = null;
+function roomEnvMap() {
+  if (!roomEnvTex) { const pm = new THREE.PMREMGenerator(renderer); roomEnvTex = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); }
+  return roomEnvTex;
+}
+const glbCache = {};
+function loadGlb(id) {
+  if (!glbCache[id]) {
+    glbCache[id] = new GLTFLoader().loadAsync(GLB_MODELS[id]).then(g => {
+      if (id === MASCOT_ID) g.scene.traverse(o => { if (o.isMesh) { o.material.envMap = roomEnvMap(); o.material.envMapIntensity = 1.0; } });
+      return g.scene;
+    })
+      .catch(e => { delete glbCache[id]; reportError(`3Dモデルの読み込み（${id}）`, e); throw e; });   // 失敗したら次に使うときに読み直す
+  }
+  return glbCache[id];
+}
+// 先に空の入れ物を返し、読み込めたら中身を入れる
+function makeGlbModel(id, rotY = 0) {
+  const g = new THREE.Group();
+  loadGlb(id).then(src => { const o = src.clone(true); o.rotation.y = rotY; g.add(o); }).catch(() => {});
+  return g;
+}
 
 function makeMarkerCube(color) {
   const g = new THREE.Group();
@@ -337,6 +375,7 @@ function buildSpots() {
     rememberColors(model);
     state.spots.push(entry);
   }
+  $('credit').style.display = state.spots.some(s => s.spot.modelId === CAMPUS_ID) ? 'block' : 'none';   // キャンパス模型は出典の表示が必要
   updateLabels(true);
   if (skipped) showMsg(`座標が正しくない地点を ${skipped} 件スキップしました`);
 }
@@ -420,7 +459,7 @@ function rememberColors(obj) {
   obj.traverse(o => { if (o.isMesh && o.material && o.material.color) o.userData.baseColor = o.material.color.clone(); });
 }
 function bounce(entry) { entry.bounceStart = performance.now() / 1000; }
-function bounceAll() { for (const s of state.spots) bounce(s); if (typeof pres !== 'undefined') pres.items.forEach(it => { it.bounceStart = performance.now() / 1000; }); }
+function bounceAll() { for (const s of state.spots) bounce(s); if (typeof pres !== 'undefined') [...pres.items, ...(pres.mascot ? [pres.mascot] : [])].forEach(it => { it.bounceStart = performance.now() / 1000; }); }
 function animateSpots() {
   const t = performance.now() / 1000;
   const spin = t < anim.spinBoostUntil ? 4 : 0.6;
@@ -1552,12 +1591,14 @@ const PRES_STEPS = [
   { name: 'タイトルが現れる' },
   { name: 'ARとは①（両手のひらにAR・VR）' },
   { name: 'ARとは②（VRが消えてARだけ残る）' },
+  { name: 'マスコット登場' },
+  { name: 'キャンパス模型（津島キャンパス 1/1000）' },
   { name: 'オブジェクトが周りに出現' },
   { name: '人物モード（チョキで帽子・グーで外す・パーで水晶・指ぐるぐるで魔法）' },
   { name: 'フィナーレ' }
 ];
 // 段階の番号（段階を足すときはここと PRES_STEPS をそろえて直す）
-const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, OBJECTS: 4, PERSON: 5, FINALE: 6 };
+const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, MASCOT: 4, CAMPUS: 5, OBJECTS: 6, PERSON: 7, FINALE: 8 };
 // その段階で手のひらに出すもの：'arvr'＝左の手にAR・右の手にVR、'ar'＝ARだけ、null＝水晶（人物モード）
 function palmModeFor(s) { return s === ST.ARVR ? 'arvr' : s === ST.ARONLY ? 'ar' : null; }
 const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
@@ -1619,6 +1660,88 @@ function buildPresentation() {
   pres.particles = { pts, geo, N, life: new Float32Array(N), vel: new Float32Array(N * 3), next: 0 };
   for (let i = 0; i < N; i++) geo.attributes.position.array[i * 3 + 1] = -9999;
   buildArVrLabels();
+  buildShowModels();
+}
+
+// ===== プレゼンモードのマスコットとキャンパス模型 =====
+// 文字の板（worldW：横幅 m）。lines の1行目は太字
+function makeTextSprite(lines, worldW, fontPx = 44) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const font = (i) => `${i === 0 ? 'bold ' : ''}${fontPx}px sans-serif`;
+  let w = 0;
+  lines.forEach((t, i) => { ctx.font = font(i); w = Math.max(w, ctx.measureText(t).width); });
+  canvas.width = Math.ceil(w + fontPx); canvas.height = Math.ceil(lines.length * fontPx * 1.35 + fontPx * 0.4);
+  ctx.fillStyle = 'rgba(15,20,30,0.8)';
+  ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(0, 0, canvas.width, canvas.height, fontPx * 0.4); else ctx.rect(0, 0, canvas.width, canvas.height); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  lines.forEach((t, i) => { ctx.font = font(i); ctx.fillText(t, canvas.width / 2, fontPx * (0.9 + i * 1.35)); });
+  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  sp.scale.set(worldW, worldW * canvas.height / canvas.width, 1);
+  sp.renderOrder = 10;
+  return sp;
+}
+
+function buildShowModels() {
+  const make = (id, size) => {
+    const wrap = new THREE.Group(); wrap.scale.setScalar(0.001); wrap.visible = false;
+    const holder = new THREE.Group(); wrap.add(holder);
+    pres.root.add(wrap);
+    return { id, obj: wrap, holder, size, appearAt: -1, visible: false, bounceStart: -10, loaded: false };
+  };
+  // マスコット：正面1.6m。高さ0.6mの実物大で、頭のてっぺんが目の高さに来る。GLBの正面（+Z）がこちらを向く
+  const m = pres.mascot = make(MASCOT_ID, 1);
+  m.obj.position.set(0, -0.6, -1.6);
+  loadGlb(MASCOT_ID).then(src => { m.holder.add(src.clone(true)); m.loaded = true; }).catch(() => {});
+  // キャンパス模型：北が奥。机の上の模型を見下ろすように、手前へ少し傾ける
+  const c = pres.campus = make(CAMPUS_ID, 1);
+  c.obj.rotation.x = 35 * DEG;
+  loadGlb(CAMPUS_ID).then(src => {
+    const o = src.clone(true);
+    addCampusLabels(o, c.holder);   // 印の位置は、縮小のかかった入れ物に入れる前に測る
+    c.holder.add(o);
+    c.loaded = true;
+  }).catch(() => {});
+}
+
+// GLBに入っている印（空のノード。名前は extras の label_ja）の上に、棒と建物名を出す
+function addCampusLabels(model, parent) {
+  const marks = [];
+  model.traverse(o => { if (o.userData && o.userData.label_ja) marks.push({ text: o.userData.label_ja, p: o.getWorldPosition(new THREE.Vector3()) }); });
+  marks.sort((a, b) => a.p.x - b.p.x);
+  marks.forEach((mk, i) => {
+    const h = i % 2 ? 0.09 : 0.2;   // 隣どうしの文字が重ならないように、高さを互い違いにする
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, h, 6), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    pole.position.set(mk.p.x, mk.p.y + h / 2, mk.p.z);
+    parent.add(pole);
+    const label = makeTextSprite([mk.text], 0.026 * mk.text.length + 0.026);
+    label.position.set(mk.p.x, mk.p.y + h + 0.02, mk.p.z);
+    parent.add(label);
+  });
+  // 出典（ゴーグルでは画面の下の文字が見えないため、ゴーグルのときだけ模型の手前に出す）
+  const credit = makeTextSprite(['建物：© OpenStreetMap contributors', '航空写真：出典 国土地理院ウェブサイト（地理院タイル（空中写真）を加工して作成）'], 0.95, 36);
+  credit.position.set(0, -0.02, 0.56);
+  credit.visible = false;
+  parent.add(credit);
+  pres.campus.credit = credit;
+}
+
+function updateShowModels(now) {
+  // 縦長の画面では横が狭いので、模型を少し遠くに置いて全体を見せる
+  pres.campus.obj.position.set(0, -0.4, !renderer.xr.isPresenting && camera.aspect < 1 ? -2.6 : -1.75);
+  if (pres.campus.credit) pres.campus.credit.visible = renderer.xr.isPresenting;
+  for (const it of [pres.mascot, pres.campus]) {
+    if (it.visible && !it.loaded) { it.appearAt = Math.max(it.appearAt, now); continue; }   // 読み込みが終わってから出す
+    const k = it.visible ? (now < it.appearAt ? 0 : easeOutBack((now - it.appearAt) / 0.7)) : Math.max(0, 1 - Math.max(0, now - it.appearAt) / 0.3);
+    it.obj.visible = k > 0.001;
+    it.obj.scale.setScalar(Math.max(0.001, k * it.size));
+    if (it.visible && !it.burstDone && now >= it.appearAt) { it.burstDone = true; it.bounceStart = now + 0.7; presBurst(it.obj.getWorldPosition(new THREE.Vector3()), 100); }
+  }
+  const m = pres.mascot, bt = now - m.bounceStart;
+  m.holder.position.y = bt >= 0 && bt < 0.6 ? Math.sin(bt / 0.6 * Math.PI) * 0.18 : 0;   // 出たあとに1回はねる
+  m.holder.rotation.y = 0.45 * Math.sin(now * 0.8);       // 左右にゆっくり向きを変える
+  pres.campus.holder.rotation.y = 0.2 * Math.sin(now * 0.4);
 }
 
 function presBurst(worldPos, count = 60, confetti = false) {
@@ -1673,7 +1796,10 @@ function goStep(i) {
   const prev = pres.step;
   pres.step = Math.max(0, Math.min(PRES_STEPS.length - 1, i));
   const s = pres.step;
-  setVisible(pres.title, s >= ST.TITLE && !palmModeFor(s));   // 「ARとは」の段階はAR・VRの文字が主役なのでタイトルを隠す
+  setVisible(pres.title, s >= ST.TITLE && !palmModeFor(s) && s !== ST.MASCOT && s !== ST.CAMPUS);   // ほかのものが主役の段階ではタイトルを隠す
+  setVisible(pres.mascot, s === ST.MASCOT || s === ST.FINALE);
+  setVisible(pres.campus, s === ST.CAMPUS);
+  $('credit').style.display = s === ST.CAMPUS ? 'block' : 'none';
   pres.items.forEach((it, k) => setVisible(it, s >= ST.OBJECTS, s >= ST.OBJECTS && prev < ST.OBJECTS ? k * 0.35 : 0));
   const inXR = renderer.xr.isPresenting;
   if (s >= ST.PERSON && prev < ST.PERSON && !inXR) showMsg('人物モード：チョキ✌️で帽子、手を開くと水晶、指でぐるぐる円を描くと魔法', 4000);
@@ -1737,6 +1863,7 @@ function updatePresentation() {
       else o.material.color.copy(o.userData.baseColor);
     });
   }
+  updateShowModels(now);
   updateArVr(dt, now);
   updateParticles(dt);
 }
