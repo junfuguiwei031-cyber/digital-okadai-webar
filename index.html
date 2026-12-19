@@ -170,7 +170,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-title1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-19-title2';   // 表示中の版（更新が反映されたかの確認用）
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
 const RELAY_URL = 'https://ntfy.sh';   // 発表者と参加者の同期用（Web経由の中継。直接つながらない環境でも届く）
@@ -179,9 +179,10 @@ const PARAM_PRESENT = params.get('mode') === 'present';
 const PARAM_AUDIENCE = params.get('audience') === '1';
 const PARAM_ROOM = (params.get('room') || '').replace(/[^a-zA-Z0-9_-]/g, '');   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
 const PARAM_LITE = params.get('lite') === '1';   // 重い端末用：星を最初から減らす
-// 確認用：?debugTitleTime=8 のように付けると、タイトルの段階の8秒の場面で止めて表示する（debugYaw=90 で右を向く）
+// 確認用：?debugTitleTime=8 のように付けると、タイトルの段階の8秒の場面で止めて表示する（debugYaw=90 で右、debugPitch=-60 で下を向く）
 const DEBUG_TITLE = params.has('debugTitleTime') ? Math.max(0, Number(params.get('debugTitleTime')) || 0) : null;
 const DEBUG_YAW = Number(params.get('debugYaw')) || 0;
+const DEBUG_PITCH = Number(params.get('debugPitch')) || 0;
 const DEBUG_ROOM = 'linear-gradient(90deg, rgba(0,0,0,.45), transparent 22% 78%, rgba(0,0,0,.45)), linear-gradient(#2b2a2c 0 18%, #4a443d 18% 19%, #37332f 19% 66%, #1f1a16 66% 67%, #3a2f25 67%)';
 
 // ===== シーン1「タイトル」の設定（文や秒数を直すときは、ここだけを書きかえる）=====
@@ -197,12 +198,11 @@ const TITLE_SCENE = {
   time: {
     light: 0.8,          // ここまでに1点に光が集まる
     open: 2,             // ここまでに宇宙の窓が開ききる
-    prologueIn: 4.8, prologueOut: 7.4,   // 序文が出る・消える
-    titleIn: 7, titleStop: 9,            // タイトルが奥に現れる・手前で止まる
-    subtitleIn: 9.3,     // 副題が出る
-    storyIn: 10,         // 物語の1行目が出る
-    storyEvery: 3.3,     // 次の行が出るまでの間
-    storyTravel: 4.2,    // 1行が奥から手前まで流れる長さ
+    prologueIn: 3.6,     // 序文が奥に出る（足元を通り、後ろへ抜けて消える）
+    titleIn: 7, titleStop: 9.6,          // タイトルが頭の上に現れる・正面で止まる
+    subtitleIn: 9.8,     // 副題が出る
+    storyIn: 10,         // 物語の1行目が奥に出る
+    storyEvery: 2.6,     // 次の行が出るまでの間
     total: 30,           // 演出全体の長さ
     close: 0.8,          // 次の段階に進んだとき、窓が閉じるまでの長さ
   },
@@ -220,10 +220,13 @@ const TITLE_SCENE = {
     { x: 2, y: 8, z: 46, size: 34, color: '#0891b2', strength: 0.55, turn: 0.012 },
     { x: 0, y: 1, z: 52, size: 26, color: '#f59e0b', strength: 0.25, turn: -0.01 },
   ],
-  // タイトルの大きさ（m）と場所。titleFrom：飛んでくる前の奥の距離、titleDistance：止まる距離、titleLayers：厚みを出す板の枚数
-  titleWidth: 3.2, titleFrom: 60, titleDistance: 4, titleY: 0.45, titleLayers: 5,
+  // タイトルの大きさ（m）と場所。titleDistance：止まる距離、titleFrom：降りてくる前の距離、titleFromAngle：降りてくる前の見上げる角度（90で真上）
+  // titleLean：降りてくる間の傾き（度。大きいほど立体的）、titleLayers：厚みを出す板の枚数
+  titleWidth: 3.2, titleDistance: 4, titleY: 0.45, titleFrom: 7, titleFromAngle: 100, titleLean: 35, titleLayers: 8,
   // 序文・物語の文の大きさ（1文字の幅 m）と、狭い画面でこの距離（m）まで来ても切れない大きさに合わせる距離
-  storyCharSize: 0.24, storyReadAt: 3.8,
+  storyCharSize: 0.34, storyReadAt: 3.6, storyLayers: 5,
+  // 文の通り道。from：出てくる奥の距離、to：消える後ろの距離、floor：目の高さから足元の文までの下がり、speed：速さ（m/秒）、tilt：奥での起き上がり（度。0で床に寝る）
+  crawl: { from: 14, to: 5, floor: 1.35, speed: 2, tilt: 55 },
   // 色
   colors: { gold: ['#FFF3B0', '#F5C542', '#B8860B'], side: '#8A5A0A', outline: '#3B2A05', glow: '#FFD76A', subtitle: '#7DD3FC', story: '#FDE68A' },
   cameraDim: 0.55,       // この段階の間のカメラ映像の明るさ（1で暗くしない）
@@ -1666,7 +1669,7 @@ const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6,
 
 function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return x >= 1 ? 1 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
 
-// ===== シーン1「タイトル」の演出（正面に宇宙の窓が開き、文字が奥から流れてくる）=====
+// ===== シーン1「タイトル」の演出（正面に宇宙の窓が開き、文字が奥から足元を通って後ろへ流れる）=====
 // 全部 pres.root の中に置くので、スマホ・Surface・ゴーグルで同じ向き・同じ大きさに見える。
 // 見え方はすべて「始まってからの秒数 t」だけで決まる（同じ t なら、どの端末でも同じ場面になる）
 const ts = {
@@ -1831,9 +1834,11 @@ function textPlane(text, o) {
 // 金色のタイトル。濃い色の板を後ろに重ねて厚みを出す。シーン1でも、あとの段階でも同じ物を使う
 function makeGoldTitle() {
   const C = TITLE_SCENE.colors, g = new THREE.Group(), T = TITLE_SCENE.text;
+  const edge = textPlane(T.title, { px: 200, fill: C.outline, outline: C.outline, width: TITLE_SCENE.titleWidth });
+  const side = textPlane(T.title, { px: 200, fill: C.side, outline: C.outline, width: TITLE_SCENE.titleWidth });
   for (let i = TITLE_SCENE.titleLayers; i >= 1; i--) {
-    const side = textPlane(T.title, { px: 200, fill: i === TITLE_SCENE.titleLayers ? C.outline : C.side, outline: C.outline, width: TITLE_SCENE.titleWidth });
-    side.position.z = -0.022 * i; side.renderOrder = 1; g.add(side);
+    const m = i === TITLE_SCENE.titleLayers ? edge : i === 1 ? side : side.clone();
+    m.position.z = -0.022 * i; m.renderOrder = 1; g.add(m);
   }
   const front = textPlane(T.title, { px: 200, fill: C.gold, outline: C.outline, glow: C.glow, width: TITLE_SCENE.titleWidth });
   front.renderOrder = 2; g.add(front);
@@ -1848,7 +1853,16 @@ function buildTitleScene() {
   pres.root.add(ts.root); ts.root.visible = false;
   buildSpace();
   ts.title = makeGoldTitle(); ts.root.add(ts.title);
-  const line = (text) => { const m = textPlane(text, { px: 110, fill: C.story, outline: 'rgba(30,20,0,0.85)', glow: 'rgba(120,80,10,0.8)', width: 1 }); m.renderOrder = 4; m.visible = false; ts.root.add(m); return m; };
+  // 1行の文。濃い色の板を下に重ねて厚みを出す
+  const line = (text) => {
+    const g = new THREE.Group(), n = TITLE_SCENE.storyLayers;
+    const side = textPlane(text, { px: 110, fill: C.side, outline: C.outline, width: 1 });
+    const front = textPlane(text, { px: 110, fill: C.story, outline: 'rgba(30,20,0,0.85)', glow: 'rgba(120,80,10,0.8)', width: 1 });
+    for (let i = n; i >= 1; i--) { const m = i === 1 ? side : side.clone(); m.position.z = -0.0055 * i; m.renderOrder = 3; g.add(m); }
+    front.renderOrder = 4; g.add(front);
+    g.userData = { charW: front.userData.charW, mats: [side.material, front.material] };
+    g.visible = false; ts.root.add(g); return g;
+  };
   ts.prologue = line(T.prologue);
   ts.lines = T.story.map(line);
   // 光の玉（始まりの光と、タイトルが止まったときの光）
@@ -1877,15 +1891,18 @@ function fitScale(width, dist) {
   return Math.min(1, 2 * Math.tan(camera.fov * DEG / 2) * camera.aspect * dist * 0.92 / width);
 }
 
-// 奥から手前へ流れる1行。k：0（奥）→1（手前）。拡大の速さがほぼ一定に見える進み方にする
-function placeLine(m, k, far, near, slopeFar, slopeNear) {
-  m.visible = k > 0 && k < 1 && ts.open > 0.01;
+// 正面の奥から足元を通り、後ろへ抜ける1行。sec：この行が出てからの秒数
+// 奥では読みやすいように起き上がり、足元に近づくほど床に寝る
+function placeLine(m, sec) {
+  const C = TITLE_SCENE.crawl, d = C.from - C.speed * sec;   // d：正面への距離（マイナスは後ろ）
+  m.visible = sec > 0 && d > -C.to && ts.open > 0.01;
   if (!m.visible) return;
-  const e = 1 - Math.pow(1 - k, 1.5), z = far * Math.pow(near / far, e);
   const w = TITLE_SCENE.storyCharSize / m.userData.charW;
   m.scale.setScalar(w * fitScale(w, TITLE_SCENE.storyReadAt));
-  m.position.set(0, z * (slopeFar + (slopeNear - slopeFar) * e), -z);
-  m.material.opacity = smooth(0, 0.15, k) * (1 - smooth(0.82, 1, k)) * ts.open;
+  m.position.set(0, -C.floor, -d);
+  m.rotation.x = (-90 + C.tilt * smooth(0.3, 6, d)) * DEG;
+  const a = smooth(0, 1.2, sec) * smooth(-C.to, -C.to + 2, d) * ts.open;
+  for (const x of m.userData.mats) x.opacity = a;
 }
 
 function updateTitleScene(dt, now) {
@@ -1909,19 +1926,21 @@ function updateTitleScene(dt, now) {
   if (gather > 0.01) { ts.flash.position.set(0, W.centerY, -W.distance); ts.flash.scale.setScalar(0.3 + 2.2 * smooth(0, M.open, t)); ts.flash.material.opacity = gather * ts.open; }
   else { ts.flash.position.set(0, TITLE_SCENE.titleY, -TITLE_SCENE.titleDistance - 0.3); ts.flash.scale.set(6, 3, 1); ts.flash.material.opacity = 0.75 * hit * ts.open; }
   // 序文
-  placeLine(ts.prologue, (t - M.prologueIn) / (M.prologueOut - M.prologueIn), 16, 4.2, W.centerY / W.distance, W.centerY / W.distance);
-  // タイトル：奥から飛んできて止まり、そのあとはその場でゆっくり浮かぶ
-  const fly = clamp01((t - M.titleIn) / (M.titleStop - M.titleIn)), fe = 1 - Math.pow(1 - fly, 2.2), d = TITLE_SCENE.titleDistance;
-  const z = TITLE_SCENE.titleFrom * Math.pow(d / TITLE_SCENE.titleFrom, fe), after = Math.max(0, t - M.titleStop);
+  placeLine(ts.prologue, t - M.prologueIn);
+  // タイトル：頭の上から弧をえがいて正面へ降りてきて止まり、そのあとはその場でゆっくり浮かぶ
+  const fly = clamp01((t - M.titleIn) / (M.titleStop - M.titleIn)), fe = 1 - Math.pow(1 - fly, 2), d = TITLE_SCENE.titleDistance;
+  const rest = Math.atan2(TITLE_SCENE.titleY, d), el = TITLE_SCENE.titleFromAngle * DEG * (1 - fe) + rest * fe;   // el：見上げる角度
+  const dist = TITLE_SCENE.titleFrom + (Math.hypot(d, TITLE_SCENE.titleY) - TITLE_SCENE.titleFrom) * fe, after = Math.max(0, t - M.titleStop);
   ts.title.visible = t >= M.titleIn;
-  ts.title.position.set(0, TITLE_SCENE.titleY * z / d + 0.06 * Math.sin(after * 1.3) * smooth(0, 2, after), -z);
-  ts.title.rotation.y = 0.14 * Math.sin(after * 0.6);
+  ts.title.position.set(0, Math.sin(el) * dist + 0.06 * Math.sin(after * 1.3) * smooth(0, 2, after), -Math.cos(el) * dist);
+  ts.title.rotation.x = (el - rest) + TITLE_SCENE.titleLean * DEG * Math.sin(Math.PI * Math.sqrt(fe));   // いつも見る人のほうを向き、途中だけ余分に傾く
+  ts.title.rotation.y = 0.22 * Math.sin(after * 0.6);
   ts.title.scale.setScalar(Math.max(0.001, fitScale(TITLE_SCENE.titleWidth, d) * ts.open * (1 + 0.1 * hit)));
   ts.title.userData.sub.material.opacity = smooth(M.subtitleIn, M.subtitleIn + 0.7, t);
   for (const m of ts.title.children) if (m !== ts.title.userData.sub) m.material.opacity = smooth(M.titleIn, M.titleIn + 0.5, t);
   if (ts.active && !ts.landed && t >= M.titleStop) { ts.landed = true; if (DEBUG_TITLE == null) presBurst(ts.title.getWorldPosition(new THREE.Vector3()), 220); }
   // 物語の文
-  ts.lines.forEach((m, i) => placeLine(m, (t - M.storyIn - i * M.storyEvery) / M.storyTravel, 45, 3, -0.13, -0.2));
+  ts.lines.forEach((m, i) => placeLine(m, t - M.storyIn - i * M.storyEvery));
   ui.canvas.dataset.titleTime = t.toFixed(2);   // 確かめる用：今の場面の秒数
   measureFps(now);
 }
@@ -2466,7 +2485,7 @@ async function startPresent() {
   if (DEBUG_TITLE != null) {   // 確認用：タイトルの段階で時間を止める。同期はしない
     pres.dragLook = true; pres.faced = true;
     goStep(ST.TITLE, DEBUG_TITLE);
-    pres.yaw = -DEBUG_YAW * DEG; camera.quaternion.setFromEuler(new THREE.Euler(0, pres.yaw, 0, 'YXZ'));
+    pres.yaw = -DEBUG_YAW * DEG; pres.pitch = DEBUG_PITCH * DEG; camera.quaternion.setFromEuler(new THREE.Euler(pres.pitch, pres.yaw, 0, 'YXZ'));
     return;
   }
   goStep(0);
