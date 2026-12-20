@@ -67,6 +67,7 @@
   #bgmRow { margin-top: 12px; font-size: 13px; color: #cbd5e1; word-break: break-all; }
   #btnSound { position: fixed; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); z-index: 6; display: none; width: auto; margin: 0; padding: 10px 14px; font-size: 14px; }
   #btnHatAgain, #btnBossSkip { position: fixed; right: 10px; bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); z-index: 7; display: none; width: auto; margin: 0; padding: 12px 16px; }
+  #btnAlign { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(10px, env(safe-area-inset-bottom)); z-index: 6; display: none; width: auto; margin: 0; padding: 10px 14px; font-size: 14px; white-space: nowrap; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
 </style>
 <script type="importmap">
@@ -127,6 +128,7 @@
 <button class="btn sub" id="btnHatAgain">🎩 帽子を選び直す</button>
 <button class="btn sub" id="btnBossSkip">⏩ ボス戦を進める</button>
 <div id="presStep" class="panel"></div>
+<button class="btn sub" id="btnAlign">🎯 正面に合わせる</button>
 <button class="btn" id="btnXR">🥽 ゴーグルで見る</button>
 <div id="qrBox"><div class="card"><div style="font-weight:700;font-size:18px">スマホで参加しよう</div><canvas id="qrCanvas"></canvas><p id="qrUrl"></p><p style="color:#555">（画面をタップで閉じる）</p></div></div>
 <div id="info" class="panel"><button class="close" id="infoClose">×</button><div id="infoBody"></div></div>
@@ -174,7 +176,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-20-boss1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-20-view1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -2658,6 +2660,7 @@ function onOrientation(e) {
   if (e.alpha == null && e.webkitCompassHeading == null) return;
   const o = state.orient;
   o.alpha = e.alpha; o.beta = e.beta; o.gamma = e.gamma;
+  if (state.mode === 'present') { o.source = e.type === 'deviceorientationabsolute' ? '方位センサー（ジャイロなし）' : 'ジャイロ（コンパス不使用）'; return; }
   if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading)) {
     o.compass = e.webkitCompassHeading; o.source = 'iPhoneのコンパス';
   } else if (e.type === 'deviceorientationabsolute' || e.absolute) {
@@ -2667,21 +2670,32 @@ function onOrientation(e) {
   }
 }
 
+// プレゼンモード：向きは、ジャイロ（回した角度を測るセンサー）だけで追いかける。「正面」は合わせた瞬間の向きで決めるので、北は要らない
+// コンパスは、室内の鉄骨や机・PCの磁気でずれ、iPhoneではスマホを立てると値が大きく跳ぶことがあるため使わない
+function listenPresentOrientation() {
+  window.addEventListener('deviceorientation', onOrientation);
+  setTimeout(() => {   // 届かない端末（ジャイロがないなど）だけ、方位センサーで代わりにする
+    if (state.orient.beta == null && 'ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', onOrientation);
+  }, 900);
+}
+
 function screenAngle() {
   if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
   return typeof window.orientation === 'number' ? window.orientation : 0;
 }
 
+let viewAt = 0;
 function updateCameraOrientation() {
-  const o = state.orient;
+  const o = state.orient, now = performance.now(), dt = Math.min(0.2, (now - viewAt) / 1000), gyro = state.mode === 'present';
+  viewAt = now;
   if (o.beta == null) return;
   // 北を基準にした alpha（反時計回り）。iPhone はコンパス値から求める
-  const alphaWorld = (o.compass != null ? 360 - o.compass : (o.alpha || 0)) + state.headingOffset;
+  const alphaWorld = (!gyro && o.compass != null ? 360 - o.compass : (o.alpha || 0)) + state.headingOffset;
   euler.set(o.beta * DEG, alphaWorld * DEG, -o.gamma * DEG, 'YXZ');
   targetQuat.setFromEuler(euler);
   targetQuat.multiply(q1);
   targetQuat.multiply(q0.setFromAxisAngle(zee, -screenAngle() * DEG));
-  camera.quaternion.slerp(targetQuat, 0.25);
+  camera.quaternion.slerp(targetQuat, 1 - Math.exp(-dt * (gyro ? 28 : 17)));   // 1コマの時間に合わせて追いかける（重い端末でも遅れが増えない）
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   state.headingDeg = (Math.atan2(fwd.x, -fwd.z) / DEG + 360) % 360;
 }
@@ -3297,7 +3311,10 @@ $('btnSound').addEventListener('click', async () => {
 // ===== 待機画面（正面に合わせるボタン）=====
 function faceFront() { recenter(); if (!pres.gotOrientation && !pres.dragLook) pres.centered = false; pres.faced = true; }
 $('btnFace').addEventListener('click', () => { pres.faceBtn = true; faceFront(); renderStandby(); });
+// 参加者用：発表の途中でも、ずれたと思ったら前のモニターに向けて押すだけで直せる
+$('btnAlign').addEventListener('click', () => { recenter(); pres.faced = true; showMsg('正面に合わせました', 1500); });
 function renderStandby() {
+  $('btnAlign').style.display = PARAM_AUDIENCE && state.mode === 'present' && pres.step !== ST.STANDBY && !renderer.xr.isPresenting ? 'block' : 'none';
   const show = state.mode === 'present' && pres.step === ST.STANDBY && !renderer.xr.isPresenting && DEBUG_TITLE == null;
   $('standby').style.display = show ? 'block' : 'none';
   $('faceText').textContent = pres.faceBtn ? '✅ 正面に合わせました。このままお待ちください' : 'スマホを前のモニターに向けて、「正面に合わせる」を押してください';
@@ -3923,9 +3940,8 @@ window.addEventListener('pointermove', (e) => {
 });
 
 async function startPresent() {
-  if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', onOrientation);
-  else window.addEventListener('deviceorientation', onOrientation);
   state.mode = 'present';
+  listenPresentOrientation();
   pres.startedAt = performance.now() / 1000;
   buildPresentation();
   ui.start.style.display = 'none';
