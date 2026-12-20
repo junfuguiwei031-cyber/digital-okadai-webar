@@ -176,7 +176,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-20-campus1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-20-campus2';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -266,9 +266,13 @@ const SHOW_SCENE = {
   layout: { tall: { campus: [0, -0.5, -2.6], mascot: [0, 0.1, -2.45] }, wide: { campus: [-0.5, -0.4, -2.5], mascot: [0.78, -0.45, -1.95] }, xr: { campus: [-0.4, -0.45, -1.75], mascot: [0.85, -0.55, -1.75] } },
   campusTilt: 35,          // 模型を見下ろすための傾き（度）
   gain: 1.5,               // 手を回した角度の何倍回すか（手首は大きく回せないので、大きめに回す）
-  tiltMax: 30,             // 手前・奥に傾けられる角度（度）
+  tiltGain: 2.2,           // 手前・奥に倒した角度の何倍傾けるか（カメラは奥行きの動きを小さく読み取りやすいので、横より大きくする）
+  tiltRange: { campus: [-30, 55], mascot: [-60, 60] },   // 傾けられる範囲（度。マイナスは奥へ、プラスは手前へ倒れる）
+  moveSmooth: 0.12,        // 手の場所を追いかける速さ（秒）
+  edge: 0.12,              // 画面の端からこの割合より外へは動かさない（見失わないように）
   dead: 1.5,               // これより小さい手の震えは無視する（度）
-  follow: 22,              // 手の向きがこの角度ずれたら、ならさずにすぐ追いつく（大きいほど震えに強く、遅れる）
+  follow: 20,              // 手の向きがこの角度ずれたら、ならさずにすぐ追いつく（大きいほど震えに強く、遅れる）
+  settle: 0.28,            // 小さな動きをならす長さ（秒。大きいほど震えに強く、遅れる）
   smooth: 0.11,            // 追いかける速さ（秒。大きいほどなめらかで、遅れる）
   lostMs: 400,             // 手が見えなくなっても、この長さまでは持ち続ける
   backMs: 180,             // グーにしたとき、握る動きで回った分を戻すためにさかのぼる長さ
@@ -3473,13 +3477,14 @@ function addCampusLabels(model, parent) {
 // 手のひらが見えた瞬間の「手の向き」と「模型の向き」を覚えておき、そこから手が回った分だけ回す（つかんで回す感覚）
 // 手に近いほうが回る。両手を出せば、2つを別々に回せる。グーにするか手を下ろすと、その向きで止まる
 const turn = { hands: [], drag: null, lastT: 0 };
-// 回すものの状態。yaw：横の向き、tilt：手前・奥の傾き（〜To は目標。ラジアン）、r・cy：大きさと中心の高さ（選ぶため）、ring：足もとの光の輪
+// 回すものの状態。yaw：横の向き、tilt：手前・奥の傾き（〜To は目標。ラジアン）、r・cy：大きさと中心の高さ、pos：手で運んだ先（まだなら null）、ring：足もとの光の輪
 function newTurn(obj, r, cy, color) {
   const cv = document.createElement('canvas'); cv.width = cv.height = 256; const c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 84, 128, 128, 128);
   g.addColorStop(0, color + '00'); g.addColorStop(0.55, color); g.addColorStop(0.7, '#ffffff'); g.addColorStop(1, color + '00'); c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+  obj.rotation.order = 'YXZ';   // 先にこちらを向かせてから、手前・奥に傾ける
   const ring = new THREE.Mesh(new THREE.PlaneGeometry(r * 2.3, r * 2.3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, opacity: 0, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = -0.015; ring.visible = false; obj.add(ring);
-  return { yaw: 0, yawTo: 0, tilt: 0, tiltTo: 0, touched: false, r, cy, ring, glow: 0 };
+  return { yaw: 0, yawTo: 0, tilt: 0, tiltTo: 0, touched: false, pos: null, r, cy, ring, glow: 0 };
 }
 const turnItems = () => [pres.campus, pres.mascot].filter(it => it && it.visible && it.loaded);
 const turnCenter = (it) => it.obj.localToWorld(new THREE.Vector3(0, it.turn.cy, 0));
@@ -3487,17 +3492,20 @@ function changeTurnStage(on) {
   turn.hands = []; turn.drag = null; clearPalms(); clearHats(); magic.hands = []; vis.persons = []; vis.hasMask = false;
   if (!PARAM_AUDIENCE) useCamera(cameraFor(pres.step));
   if (!on) return;
-  for (const it of [pres.campus, pres.mascot]) Object.assign(it.turn, { yaw: 0, yawTo: 0, tilt: 0, tiltTo: 0, touched: false });
-  if (!renderer.xr.isPresenting) showMsg('手のひらをカメラに映して、手首をひねると回ります。グーで止まります（指でなぞっても回せます）', 8000);
+  for (const it of [pres.campus, pres.mascot]) Object.assign(it.turn, { yaw: 0, yawTo: 0, tilt: 0, tiltTo: 0, touched: false, pos: null });
+  if (!renderer.xr.isPresenting) showMsg('手のひらを映すと、ついてきます。手首を回すと向きが変わり、グーでその場に止まります（指でなぞっても回せます）', 8000);
 }
 // 横に dy、手前・奥に dx（ラジアン）だけ回した目標にする
-function setTurn(it, yaw, tilt) { const T = it.turn, m = SHOW_SCENE.tiltMax * DEG; T.touched = true; T.yawTo = yaw; T.tiltTo = Math.max(-m, Math.min(m, tilt)); }
+function setTurn(it, yaw, tilt) { const T = it.turn, m = SHOW_SCENE.tiltRange[it === pres.mascot ? 'mascot' : 'campus']; T.touched = true; T.yawTo = yaw; T.tiltTo = Math.max(m[0] * DEG, Math.min(m[1] * DEG, tilt)); }
 
 // 手の21点（右・上・手前の向きの座標）から、手のひらの向きを求める
 function palmQuat(p) {
   const y = p[9].clone().sub(p[0]).normalize(), z = p[5].clone().sub(p[17]).cross(y).normalize(), x = y.clone().cross(z);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
 }
+// 手のひらが手前・奥にどれだけ倒れているか（ラジアン。指先が手前に来るとプラス）。横にひねっても変わらない測り方
+// 指が横を向いているときは、この測り方では横のひねりと混ざるので null を返す
+function palmPitch(q) { const y = new THREE.Vector3(0, 1, 0).applyQuaternion(q); return Math.abs(y.x) > 0.75 ? null : Math.asin(Math.max(-1, Math.min(1, y.z))); }
 // 伸びている指の本数（人差し指〜小指）
 function openFingers(p) { let n = 0; for (const i of [5, 9, 13, 17]) if (p[i + 3].distanceTo(p[0]) > p[i + 1].distanceTo(p[0]) * 1.12) n++; return n; }
 
@@ -3507,8 +3515,9 @@ function turnByCamera(hands, r) {
   const long = Math.max(vr.w, vr.h), min = vis.mirror ? SHOW_SCENE.handSizeMirror : SHOW_SCENE.handSize, out = [];
   hands.forEach((lm, i) => {
     const size = Math.hypot((lm[9].x - lm[0].x) * vr.w, (lm[9].y - lm[0].y) * vr.h) / long, W = r.worldLandmarks && r.worldLandmarks[i], wide = Math.hypot((lm[5].x - lm[17].x) * vr.w, (lm[5].y - lm[17].y) * vr.h) / long;
-    if (Math.max(size, wide * 1.2) < min) return;   // 小さく映る手は、周りの人の手
     const p = W && W.length === 21 ? W.map(q => new THREE.Vector3(vis.mirror ? -q.x : q.x, -q.y, -q.z)) : lm.map(q => new THREE.Vector3(q.x * vr.w, -q.y * vr.h, -(q.z || 0) * vr.w));
+    const v = p[9].clone().sub(p[0]), real = size / Math.max(0.35, Math.hypot(v.x, v.y) / (v.length() || 1));   // 手前・奥に倒した手は短く映るので、その分を補って大きさを測る
+    if (Math.max(real, wide * 1.2) < min) return;   // 小さく映る手は、周りの人の手
     out.push({ x: vr.x + (lm[0].x + lm[9].x) / 2 * vr.w, y: vr.y + (lm[0].y + lm[9].y) / 2 * vr.h, s: size * long, q: palmQuat(p), fingers: openFingers(p) });
   });
   turnHands(out.sort((a, b) => b.s - a.s).slice(0, 2), Math.hypot(window.innerWidth, window.innerHeight) * 0.3);
@@ -3520,7 +3529,7 @@ function turnByXr() {
   for (const hand of xr.hands) {
     const j = hand.joints || {}; if (!hand.visible || XR_JOINTS.some(n => !j[n] || !j[n].visible)) continue;
     const p = XR_JOINTS.map(n => pres.root.worldToLocal(j[n].getWorldPosition(new THREE.Vector3()))), s = toScreen(pres.root.localToWorld(p[9].clone()), 0.05);
-    if (s) out.push({ x: s.x, y: s.y, s: 60, q: palmQuat(p), fingers: openFingers(p) });
+    if (s) out.push({ x: s.x, y: s.y, s: 60, dir: pres.root.localToWorld(p[9].clone()).sub(camera.getWorldPosition(new THREE.Vector3())).normalize(), q: palmQuat(p), fingers: openFingers(p) });
   }
   turnHands(out, 1e9);
 }
@@ -3532,25 +3541,31 @@ function turnHands(list, reach) {
   for (const h of list) {
     let t = owner.get(h);
     if (!t) { t = { item: null, openN: 0, hist: [] }; turn.hands.push(t); }
-    t.x = h.x; t.y = h.y; t.s = h.s; t.at = now;
-    if (h.fingers <= 1) {   // グー：握る動きで回った分を戻して、止める
+    const gap = Math.min(0.3, (now - (t.at || now)) / 1000); t.x = h.x; t.y = h.y; t.s = h.s; t.at = now;   // gap：前に手を見つけてからの秒数
+    if (h.fingers <= 1) {   // グー：握る動きで回った分を戻して、その場に止める
+      t.fistN = (t.fistN || 0) + 1; if (t.item && t.fistN < 2) continue;   // 1コマだけの見まちがいでは放さない
       if (t.item) { const b = t.hist.filter(q => now - q.at >= S.backMs).pop() || t.hist[0]; if (b) setTurn(t.item, b.yaw, b.tilt); }
       t.item = null; t.openN = 0; continue;
     }
+    t.fistN = 0;
     if (!t.item) {
       t.openN = h.fingers >= 3 ? t.openN + 1 : 0;
       if (t.openN < 2) continue;
       let best = null, d0 = 1e9;
-      for (const it of turnItems()) { if (turn.hands.some(q => q !== t && q.item === it) || (turn.drag && turn.drag.item === it)) continue; const c = toScreen(turnCenter(it), 1); if (!c) continue; const d = Math.hypot(c.x - h.x, c.y - h.y); if (d < d0) { d0 = d; best = it; } }
+      for (const it of turnItems()) { if (turn.hands.some(q => q !== t && q.item === it) || (turn.drag && turn.drag.item === it)) continue; const c = toScreen(turnCenter(it), 1), d = c ? Math.hypot(c.x - h.x, c.y - h.y) : 1e8; if (d < d0) { d0 = d; best = it; } }
       if (!best) continue;
       t.item = best; t.q0 = h.q.clone(); t.q = h.q.clone(); t.yaw0 = best.turn.yaw; t.tilt0 = best.turn.tilt; t.ry = t.rx = 0; t.hist = []; setTurn(best, t.yaw0, t.tilt0);
     }
-    t.q.slerp(h.q, Math.min(1, 0.12 + t.q.angleTo(h.q) / (S.follow * DEG)));   // 小さな揺れはならし、大きく動いたときはすぐ追いつく
+    t.ax = h.x; t.ay = h.y; t.dir = h.dir;   // 運ぶ先
+    t.q.slerp(h.q, Math.min(1, 1 - Math.exp(-gap / S.settle) + (t.q.angleTo(h.q) / (S.follow * DEG)) ** 2));   // 小さな揺れはならし、大きく動いたときはすぐ追いつく
     const d = t.q.clone().multiply(t.q0.clone().invert()); if (d.w < 0) d.set(-d.x, -d.y, -d.z, -d.w);
     const sn = Math.hypot(d.x, d.y, d.z), f = sn > 1e-5 ? 2 * Math.atan2(sn, d.w) / sn : 2, dead = S.dead * DEG;
     const ease = (a, b) => Math.abs(b - a) > dead ? b - Math.sign(b - a) * dead : a;   // 小さな震えでは動かさない
-    t.ry = ease(t.ry, d.y * f); t.rx = ease(t.rx, d.x * f);
-    setTurn(t.item, t.yaw0 + t.ry * S.gain, t.tilt0 + t.rx);
+    const p0 = palmPitch(t.q0), p1 = palmPitch(t.q);
+    t.ry = ease(t.ry, d.y * f); t.rx = ease(t.rx, p0 == null ? d.x * f : p1 == null ? t.rx : p1 - p0);
+    const tilt = t.tilt0 + t.rx * S.tiltGain;
+    setTurn(t.item, t.yaw0 + t.ry * S.gain, tilt);
+    t.tilt0 += t.item.turn.tiltTo - tilt;   // 端まで傾いたあと手を戻すと、すぐに戻り始めるようにする
     t.hist.push({ at: now, yaw: t.item.turn.yawTo, tilt: t.item.turn.tiltTo }); while (t.hist.length > 2 && now - t.hist[0].at > 700) t.hist.shift();
   }
 }
@@ -3565,7 +3580,7 @@ ui.canvas.addEventListener('pointerdown', (e) => {
 });
 window.addEventListener('pointermove', (e) => {
   const d = turn.drag; if (!d) return;
-  const T = d.item.turn, k = SHOW_SCENE.dragDeg * DEG; setTurn(d.item, T.yawTo + (e.clientX - d.x) * k, T.tiltTo + (e.clientY - d.y) * k * 0.6); d.x = e.clientX; d.y = e.clientY;
+  const T = d.item.turn, k = SHOW_SCENE.dragDeg * DEG; setTurn(d.item, T.yawTo + (e.clientX - d.x) * k, T.tiltTo + (e.clientY - d.y) * k); d.x = e.clientX; d.y = e.clientY;
 });
 for (const n of ['pointerup', 'pointercancel']) window.addEventListener(n, () => { turn.drag = null; });
 // 回している手に、光の輪を重ねる
@@ -3580,15 +3595,29 @@ function drawTurnHands(c) {
   }
 }
 
+// 持っているものを、手の見える方向へ運ぶ。距離は変えない。手を放すと、最後の場所に残る
+function carryByHands() {
+  const eye = camera.getWorldPosition(new THREE.Vector3()), W = window.innerWidth, H = window.innerHeight, e = SHOW_SCENE.edge, in1 = (v, m) => Math.max(m * e, Math.min(m * (1 - e), v));
+  for (const t of turn.hands) {
+    if (!t.item || t.ax == null) continue;
+    const T = t.item.turn, dir = t.dir || screenDir(in1(t.ax, W), in1(t.ay, H));
+    T.pos = pres.root.worldToLocal(dir.clone().multiplyScalar(T.home.length()).add(eye)); T.pos.y -= T.cy;
+  }
+}
 function updateShowModels(now) {
   const on = pres.step === ST.CAMPUS, dt = Math.min(0.1, now - (turn.lastT || now)), inXR = renderer.xr.isPresenting; turn.lastT = now;
   if (on && inXR) turnByXr();
   dropLostHands(performance.now());
   // 縦長の画面では横が狭いので、模型を少し遠くに置き、マスコットをその上に立たせる
   const L = SHOW_SCENE.layout[inXR ? 'xr' : camera.aspect < 1 ? 'tall' : 'wide'];
-  if (on) pres.campus.obj.position.set(...L.campus);
-  const to = on ? L.mascot : [0, -0.6, -1.6], mp = pres.mascot.obj.position;
-  if (!pres.mascot.obj.visible) mp.set(...to); else mp.lerp(new THREE.Vector3(...to), 1 - Math.exp(-dt * 5));   // フィナーレへ進むときは、なめらかに移る
+  pres.campus.turn.home = new THREE.Vector3(...L.campus); pres.mascot.turn.home = new THREE.Vector3(...(on ? L.mascot : [0, -0.6, -1.6]));
+  if (on) carryByHands();
+  const eye = pres.root.worldToLocal(camera.getWorldPosition(new THREE.Vector3()));
+  for (const it of [pres.campus, pres.mascot]) {
+    const T = it.turn, to = on && T.pos ? T.pos : T.home, p = it.obj.position;
+    if (!it.obj.visible) p.copy(to); else if (on || it === pres.mascot) p.lerp(to, 1 - Math.exp(-dt / (on ? SHOW_SCENE.moveSmooth : 0.2)));   // フィナーレへ進むときも、なめらかに移る
+    it.obj.rotation.y = on && T.pos ? Math.atan2(eye.x - p.x, eye.z - p.z) - Math.atan2(-T.home.x, -T.home.z) : 0;   // 横や後ろへ運んでも、こちらを向いたまま
+  }
   if (pres.campus.credit) pres.campus.credit.visible = renderer.xr.isPresenting;
   for (const it of [pres.mascot, pres.campus]) {
     if (it.visible && !it.loaded) { it.appearAt = Math.max(it.appearAt, now); continue; }   // 読み込みが終わってから出す
