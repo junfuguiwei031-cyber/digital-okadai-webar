@@ -176,7 +176,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-20-title3d';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-20-campus1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -258,6 +258,23 @@ const TITLE_SCENE = {
   cameraDim: 0.55,       // この段階の間のカメラ映像の明るさ（1で暗くしない）
   // BGM。file：曲の場所（なければ音なしで進む）、startAt：曲の何秒目から鳴らすか、volume：大きさ（0〜1）、fadeFrom〜fadeTo：小さくして止める秒数
   bgm: { file: '', startAt: 0, volume: 0.8, fadeFrom: 26, fadeTo: 32 },
+};
+
+// ===== シーン4「キャンパス模型とマスコットを手のひらで回す」の設定 =====
+const SHOW_SCENE = {
+  // 置き場所（正面を基準に、右・上・手前の順。m）。tall：縦長の画面、wide：横長の画面、xr：ゴーグル
+  layout: { tall: { campus: [0, -0.5, -2.6], mascot: [0, 0.1, -2.45] }, wide: { campus: [-0.5, -0.4, -2.5], mascot: [0.78, -0.45, -1.95] }, xr: { campus: [-0.4, -0.45, -1.75], mascot: [0.85, -0.55, -1.75] } },
+  campusTilt: 35,          // 模型を見下ろすための傾き（度）
+  gain: 1.5,               // 手を回した角度の何倍回すか（手首は大きく回せないので、大きめに回す）
+  tiltMax: 30,             // 手前・奥に傾けられる角度（度）
+  dead: 1.5,               // これより小さい手の震えは無視する（度）
+  follow: 22,              // 手の向きがこの角度ずれたら、ならさずにすぐ追いつく（大きいほど震えに強く、遅れる）
+  smooth: 0.11,            // 追いかける速さ（秒。大きいほどなめらかで、遅れる）
+  lostMs: 400,             // 手が見えなくなっても、この長さまでは持ち続ける
+  backMs: 180,             // グーにしたとき、握る動きで回った分を戻すためにさかのぼる長さ
+  handSize: 0.1, handSizeMirror: 0.045,   // 使う手の大きさの下限（映像の長い辺に対する、手首から中指の付け根まで）。周りの人の手で回らないようにする
+  dragDeg: 0.45,           // 指でなぞったとき、1画素で回る角度（度）
+  presenterMirror: true,   // 発表者の端末は内側のカメラ（鏡）を使う。false で外側のカメラ
 };
 
 // ===== シーン2「ARとは①」のARとVRの切り替えの設定 =====
@@ -670,8 +687,8 @@ async function loadVision(enableAfter = true) {
     loadHats();   // 帽子のモデルも準備しておく
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
     // （手のひらにAR・VRを出す段階でも、手の認識を使う）
-    vis.enabled = state.mode === 'present' ? !!(peopleStep(pres.step) || palmModeFor(pres.step)) : enableAfter;
-    if (enableAfter && vis.enabled && !vis.palmMode && !hatStep(pres.step) && !renderer.xr.isPresenting) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
+    vis.enabled = state.mode === 'present' ? !!(peopleStep(pres.step) || palmModeFor(pres.step) || pres.step === ST.CAMPUS) : enableAfter;
+    if (enableAfter && vis.enabled && !vis.palmMode && !hatStep(pres.step) && pres.step !== ST.CAMPUS && !renderer.xr.isPresenting) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
   } catch (e) {
     vis.status = 'error';
     reportError('人物モード', e);
@@ -819,6 +836,7 @@ function runGesture(ts) {
     rackHands(hands, hands.map((_, i) => { const g = r.gestures && r.gestures[i] && r.gestures[i][0]; return g && g.score > 0.6 ? g.categoryName : 'None'; }));
     return;
   }
+  if (pres.step === ST.CAMPUS && state.mode === 'present') { turnByCamera(hands, r); return; }   // シーン4：手のひらで模型を回すだけ
   if (magicStep(pres.step) && state.mode === 'present') {   // 魔法の練習・ボス戦：円で火球、開いた手で防御（グーでは帽子は外れない）
     magicHands(hands, hands.map((_, i) => { const hd = (r.handednesses || r.handedness || [])[i], h = hd && hd[0]; return !h ? 0 : (h.categoryName === 'Right') !== VR_SCENE.handsSwapped ? 1 : -1; }));
     return;
@@ -1133,7 +1151,7 @@ function changeHatStage(s, prev) {
     if (on && !renderer.xr.isPresenting) showMsg('前にいる代表者を映してください。違う人に帽子が乗ったら、正しい人をタップ', 6000);
     return;
   }
-  useCamera(hatStep(s) ? 'user' : 'environment');   // 帽子・魔法の段階は、内側のカメラ（鏡）で映す
+  useCamera(cameraFor(s));
   showHatButton();
   if (!on) return;
   if (!hatShow.id && !renderer.xr.isPresenting) showMsg('帽子に手を重ねて、握ると決まります', 5000);
@@ -1150,6 +1168,8 @@ function showHatButton() { $('btnHatAgain').style.display = !PARAM_AUDIENCE && p
 function hatAgain() { hatShow.pinned = false; hatShow.aim = null; rack.held = null; rack.flyUntil = 0; setShownHat(null); showHatButton(); }
 $('btnHatAgain').addEventListener('click', hatAgain);
 
+// 発表者の端末で使うカメラ：帽子〜ボス戦は内側（鏡）。シーン4も、発表者がSurfaceの前で手を動かせるように内側のまま
+function cameraFor(s) { return hatStep(s) || (s === ST.CAMPUS && SHOW_SCENE.presenterMirror) ? 'user' : 'environment'; }
 const camUse = { facing: 'environment', seq: 0 };
 async function useCamera(facing) {
   if (camUse.facing === facing || !state.stream) return;
@@ -2515,7 +2535,7 @@ function detectPeople() {
     const hatOn = tracks.some(t => t.hatObj);
     const handsActive = now - vis.lastHandsAt < 800;
     let seq;
-    if (vis.palmMode) seq = ['g'];   // 手のひらにAR・VRを出す段階は、手だけを認識する
+    if (vis.palmMode || (state.mode === 'present' && pres.step === ST.CAMPUS)) seq = ['g'];   // 手のひらにAR・VRを出す段階は、手だけを認識する
     else if (pres.step === ST.HAT && state.mode === 'present') seq = PARAM_AUDIENCE || hatShow.id ? ['p', vis.face ? 'f' : 'p'] : ['g', 'g', 'p'];   // 帽子の段階：選ぶ間は手を多めに、かぶったあとと参加者は人だけを認識する
     else if (handsActive && hatOn) seq = ['g', 'p', 'g', vis.face ? 'f' : 'p'];
     else if (handsActive) seq = ['g', 'p', 'g'];
@@ -2593,6 +2613,7 @@ function drawPeopleFx() {
   }
   drawPalmSparkles(fxCtx);
   drawHandMarks(fxCtx);
+  drawTurnHands(fxCtx);
   drawMagic(fxCtx);
 }
 
@@ -2825,12 +2846,11 @@ const PRES_STEPS = [
   { name: '帽子（代表者が選んでかぶる）' },
   { name: '魔法の練習（火球で的を狙う・盾で防御）' },
   { name: 'ボス戦（鬼の桃 → ロード・ビレッジ-オリジン）' },
-  { name: 'キャンパス模型（津島キャンパス 1/1000）' },
-  { name: 'オブジェクトが周りに出現' },
+  { name: 'キャンパス模型とマスコット（手のひらで回す）' },
   { name: 'フィナーレ' }
 ];
 // 段階の番号（段階を足すときはここと PRES_STEPS をそろえて直す）
-const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, HAT: 4, MAGIC: 5, BOSS: 6, CAMPUS: 7, OBJECTS: 8, FINALE: 9 };
+const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, HAT: 4, MAGIC: 5, BOSS: 6, CAMPUS: 7, FINALE: 8 };
 // 人や手を認識する段階（手のひらにAR・VRを出す段階は palmModeFor で別に決める）
 // 代表者の頭に帽子を乗せる段階（帽子。魔法の練習・ボス戦では、人を追いかけるだけで帽子は出さない）
 function hatStep(s) { return s === ST.HAT || magicStep(s); }
@@ -3413,10 +3433,12 @@ function buildShowModels() {
   // マスコット：正面1.6m。高さ0.6mの実物大で、頭のてっぺんが目の高さに来る。GLBの正面（+Z）がこちらを向く
   const m = pres.mascot = make(MASCOT_ID, 1);
   m.obj.position.set(0, -0.6, -1.6);
+  m.turn = newTurn(m.obj, 0.36, 0.3, '#ffd76a');
   loadGlb(MASCOT_ID).then(src => { m.holder.add(src.clone(true)); m.loaded = true; }).catch(() => {});
   // キャンパス模型：北が奥。机の上の模型を見下ろすように、手前へ少し傾ける
   const c = pres.campus = make(CAMPUS_ID, 1);
-  c.obj.rotation.x = 35 * DEG;
+  c.obj.rotation.x = SHOW_SCENE.campusTilt * DEG;
+  c.turn = newTurn(c.obj, 0.86, 0, '#7dd3fc');
   loadGlb(CAMPUS_ID).then(src => {
     const o = src.clone(true);
     addCampusLabels(o, c.holder);   // 印の位置は、縮小のかかった入れ物に入れる前に測る
@@ -3447,9 +3469,126 @@ function addCampusLabels(model, parent) {
   pres.campus.credit = credit;
 }
 
+// ===== シーン4：手のひらの向きに合わせて、模型とマスコットを回す =====
+// 手のひらが見えた瞬間の「手の向き」と「模型の向き」を覚えておき、そこから手が回った分だけ回す（つかんで回す感覚）
+// 手に近いほうが回る。両手を出せば、2つを別々に回せる。グーにするか手を下ろすと、その向きで止まる
+const turn = { hands: [], drag: null, lastT: 0 };
+// 回すものの状態。yaw：横の向き、tilt：手前・奥の傾き（〜To は目標。ラジアン）、r・cy：大きさと中心の高さ（選ぶため）、ring：足もとの光の輪
+function newTurn(obj, r, cy, color) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256; const c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 84, 128, 128, 128);
+  g.addColorStop(0, color + '00'); g.addColorStop(0.55, color); g.addColorStop(0.7, '#ffffff'); g.addColorStop(1, color + '00'); c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(r * 2.3, r * 2.3), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, opacity: 0, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = -0.015; ring.visible = false; obj.add(ring);
+  return { yaw: 0, yawTo: 0, tilt: 0, tiltTo: 0, touched: false, r, cy, ring, glow: 0 };
+}
+const turnItems = () => [pres.campus, pres.mascot].filter(it => it && it.visible && it.loaded);
+const turnCenter = (it) => it.obj.localToWorld(new THREE.Vector3(0, it.turn.cy, 0));
+function changeTurnStage(on) {
+  turn.hands = []; turn.drag = null; clearPalms(); clearHats(); magic.hands = []; vis.persons = []; vis.hasMask = false;
+  if (!PARAM_AUDIENCE) useCamera(cameraFor(pres.step));
+  if (!on) return;
+  for (const it of [pres.campus, pres.mascot]) Object.assign(it.turn, { yaw: 0, yawTo: 0, tilt: 0, tiltTo: 0, touched: false });
+  if (!renderer.xr.isPresenting) showMsg('手のひらをカメラに映して、手首をひねると回ります。グーで止まります（指でなぞっても回せます）', 8000);
+}
+// 横に dy、手前・奥に dx（ラジアン）だけ回した目標にする
+function setTurn(it, yaw, tilt) { const T = it.turn, m = SHOW_SCENE.tiltMax * DEG; T.touched = true; T.yawTo = yaw; T.tiltTo = Math.max(-m, Math.min(m, tilt)); }
+
+// 手の21点（右・上・手前の向きの座標）から、手のひらの向きを求める
+function palmQuat(p) {
+  const y = p[9].clone().sub(p[0]).normalize(), z = p[5].clone().sub(p[17]).cross(y).normalize(), x = y.clone().cross(z);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
+// 伸びている指の本数（人差し指〜小指）
+function openFingers(p) { let n = 0; for (const i of [5, 9, 13, 17]) if (p[i + 3].distanceTo(p[0]) > p[i + 1].distanceTo(p[0]) * 1.12) n++; return n; }
+
+// カメラで見つけた手を使う。hands：画面上の21点、r：認識の結果
+function turnByCamera(hands, r) {
+  const vr = videoRect(); if (!vr) return;
+  const long = Math.max(vr.w, vr.h), min = vis.mirror ? SHOW_SCENE.handSizeMirror : SHOW_SCENE.handSize, out = [];
+  hands.forEach((lm, i) => {
+    const size = Math.hypot((lm[9].x - lm[0].x) * vr.w, (lm[9].y - lm[0].y) * vr.h) / long, W = r.worldLandmarks && r.worldLandmarks[i], wide = Math.hypot((lm[5].x - lm[17].x) * vr.w, (lm[5].y - lm[17].y) * vr.h) / long;
+    if (Math.max(size, wide * 1.2) < min) return;   // 小さく映る手は、周りの人の手
+    const p = W && W.length === 21 ? W.map(q => new THREE.Vector3(vis.mirror ? -q.x : q.x, -q.y, -q.z)) : lm.map(q => new THREE.Vector3(q.x * vr.w, -q.y * vr.h, -(q.z || 0) * vr.w));
+    out.push({ x: vr.x + (lm[0].x + lm[9].x) / 2 * vr.w, y: vr.y + (lm[0].y + lm[9].y) / 2 * vr.h, s: size * long, q: palmQuat(p), fingers: openFingers(p) });
+  });
+  turnHands(out.sort((a, b) => b.s - a.s).slice(0, 2), Math.hypot(window.innerWidth, window.innerHeight) * 0.3);
+}
+// ゴーグルの手（関節の位置）を使う。場所は、目から見た方向で比べる
+const XR_JOINTS = ['wrist', ...['thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip'], ...['index', 'middle', 'ring', 'pinky'].flatMap(f => ['proximal', 'intermediate', 'distal'].map(s => `${f}-finger-phalanx-${s}`).concat(`${f}-finger-tip`))];
+function turnByXr() {
+  const out = [];
+  for (const hand of xr.hands) {
+    const j = hand.joints || {}; if (!hand.visible || XR_JOINTS.some(n => !j[n] || !j[n].visible)) continue;
+    const p = XR_JOINTS.map(n => pres.root.worldToLocal(j[n].getWorldPosition(new THREE.Vector3()))), s = toScreen(pres.root.localToWorld(p[9].clone()), 0.05);
+    if (s) out.push({ x: s.x, y: s.y, s: 60, q: palmQuat(p), fingers: openFingers(p) });
+  }
+  turnHands(out, 1e9);
+}
+function turnHands(list, reach) {
+  const now = performance.now(), S = SHOW_SCENE, used = new Set(), owner = new Map();
+  // 前のコマの手と、近い組み合わせから順に結びつける（両手を入れかえて覚えないように）
+  const pairs = list.flatMap(h => turn.hands.map(t => ({ h, t, d: Math.hypot(t.x - h.x, t.y - h.y) }))).filter(p => p.d < reach).sort((a, b) => a.d - b.d);
+  for (const p of pairs) if (!owner.has(p.h) && !used.has(p.t)) { owner.set(p.h, p.t); used.add(p.t); }
+  for (const h of list) {
+    let t = owner.get(h);
+    if (!t) { t = { item: null, openN: 0, hist: [] }; turn.hands.push(t); }
+    t.x = h.x; t.y = h.y; t.s = h.s; t.at = now;
+    if (h.fingers <= 1) {   // グー：握る動きで回った分を戻して、止める
+      if (t.item) { const b = t.hist.filter(q => now - q.at >= S.backMs).pop() || t.hist[0]; if (b) setTurn(t.item, b.yaw, b.tilt); }
+      t.item = null; t.openN = 0; continue;
+    }
+    if (!t.item) {
+      t.openN = h.fingers >= 3 ? t.openN + 1 : 0;
+      if (t.openN < 2) continue;
+      let best = null, d0 = 1e9;
+      for (const it of turnItems()) { if (turn.hands.some(q => q !== t && q.item === it) || (turn.drag && turn.drag.item === it)) continue; const c = toScreen(turnCenter(it), 1); if (!c) continue; const d = Math.hypot(c.x - h.x, c.y - h.y); if (d < d0) { d0 = d; best = it; } }
+      if (!best) continue;
+      t.item = best; t.q0 = h.q.clone(); t.q = h.q.clone(); t.yaw0 = best.turn.yaw; t.tilt0 = best.turn.tilt; t.ry = t.rx = 0; t.hist = []; setTurn(best, t.yaw0, t.tilt0);
+    }
+    t.q.slerp(h.q, Math.min(1, 0.12 + t.q.angleTo(h.q) / (S.follow * DEG)));   // 小さな揺れはならし、大きく動いたときはすぐ追いつく
+    const d = t.q.clone().multiply(t.q0.clone().invert()); if (d.w < 0) d.set(-d.x, -d.y, -d.z, -d.w);
+    const sn = Math.hypot(d.x, d.y, d.z), f = sn > 1e-5 ? 2 * Math.atan2(sn, d.w) / sn : 2, dead = S.dead * DEG;
+    const ease = (a, b) => Math.abs(b - a) > dead ? b - Math.sign(b - a) * dead : a;   // 小さな震えでは動かさない
+    t.ry = ease(t.ry, d.y * f); t.rx = ease(t.rx, d.x * f);
+    setTurn(t.item, t.yaw0 + t.ry * S.gain, t.tilt0 + t.rx);
+    t.hist.push({ at: now, yaw: t.item.turn.yawTo, tilt: t.item.turn.tiltTo }); while (t.hist.length > 2 && now - t.hist[0].at > 700) t.hist.shift();
+  }
+}
+function dropLostHands(now) { if (turn.hands.length) turn.hands = turn.hands.filter(t => now - t.at < SHOW_SCENE.lostMs); }
+// 指でなぞって回す（手を映せない人のため）。なぞり始めた場所にあるものが回る
+ui.canvas.addEventListener('pointerdown', (e) => {
+  turn.drag = null;
+  if (state.mode !== 'present' || pres.step !== ST.CAMPUS) return;
+  let best = null, bd = 1.15;
+  for (const it of turnItems()) { const c = toScreen(turnCenter(it), it.turn.r); if (!c) continue; const d = Math.hypot(e.clientX - c.x, e.clientY - c.y) / c.px; if (d < bd) { bd = d; best = it; } }
+  if (best) { turn.drag = { item: best, x: e.clientX, y: e.clientY }; for (const t of turn.hands) if (t.item === best) { t.item = null; t.openN = 0; } }
+});
+window.addEventListener('pointermove', (e) => {
+  const d = turn.drag; if (!d) return;
+  const T = d.item.turn, k = SHOW_SCENE.dragDeg * DEG; setTurn(d.item, T.yawTo + (e.clientX - d.x) * k, T.tiltTo + (e.clientY - d.y) * k * 0.6); d.x = e.clientX; d.y = e.clientY;
+});
+for (const n of ['pointerup', 'pointercancel']) window.addEventListener(n, () => { turn.drag = null; });
+// 回している手に、光の輪を重ねる
+function drawTurnHands(c) {
+  if (state.mode !== 'present' || pres.step !== ST.CAMPUS) return;
+  for (const t of turn.hands) {
+    if (!t.item) continue;
+    const R = Math.min(Math.max(26, t.s * 0.85), Math.min(fx.width, fx.height) * 0.2), col = t.item === pres.mascot ? '#ffd76a' : '#7dd3fc', a = t.item.turn.yaw;
+    c.save(); c.translate(t.x, t.y); c.lineCap = 'round'; c.strokeStyle = col; c.shadowColor = col; c.shadowBlur = 14; c.lineWidth = Math.max(3, R * 0.07);
+    for (const o of [0, Math.PI]) { c.beginPath(); c.arc(0, 0, R, a + o + 0.25, a + o + Math.PI - 0.45); c.stroke(); const e = a + o + Math.PI - 0.45, x = Math.cos(e) * R, y = Math.sin(e) * R; c.save(); c.translate(x, y); c.rotate(e + Math.PI / 2); c.fillStyle = col; c.beginPath(); c.moveTo(R * 0.24, 0); c.lineTo(-R * 0.05, R * 0.15); c.lineTo(-R * 0.05, -R * 0.15); c.fill(); c.restore(); }
+    c.restore();
+  }
+}
+
 function updateShowModels(now) {
-  // 縦長の画面では横が狭いので、模型を少し遠くに置いて全体を見せる
-  pres.campus.obj.position.set(0, -0.4, !renderer.xr.isPresenting && camera.aspect < 1 ? -2.6 : -1.75);
+  const on = pres.step === ST.CAMPUS, dt = Math.min(0.1, now - (turn.lastT || now)), inXR = renderer.xr.isPresenting; turn.lastT = now;
+  if (on && inXR) turnByXr();
+  dropLostHands(performance.now());
+  // 縦長の画面では横が狭いので、模型を少し遠くに置き、マスコットをその上に立たせる
+  const L = SHOW_SCENE.layout[inXR ? 'xr' : camera.aspect < 1 ? 'tall' : 'wide'];
+  if (on) pres.campus.obj.position.set(...L.campus);
+  const to = on ? L.mascot : [0, -0.6, -1.6], mp = pres.mascot.obj.position;
+  if (!pres.mascot.obj.visible) mp.set(...to); else mp.lerp(new THREE.Vector3(...to), 1 - Math.exp(-dt * 5));   // フィナーレへ進むときは、なめらかに移る
   if (pres.campus.credit) pres.campus.credit.visible = renderer.xr.isPresenting;
   for (const it of [pres.mascot, pres.campus]) {
     if (it.visible && !it.loaded) { it.appearAt = Math.max(it.appearAt, now); continue; }   // 読み込みが終わってから出す
@@ -3460,8 +3599,17 @@ function updateShowModels(now) {
   }
   const m = pres.mascot, bt = now - m.bounceStart;
   m.holder.position.y = bt >= 0 && bt < 0.6 ? Math.sin(bt / 0.6 * Math.PI) * 0.18 : 0;   // 出たあとに1回はねる
-  m.holder.rotation.y = 0.45 * Math.sin(now * 0.8);       // 左右にゆっくり向きを変える
-  pres.campus.holder.rotation.y = 0.2 * Math.sin(now * 0.4);
+  if (!on && pres.mascot.visible) m.turn.yawTo = 0.45 * Math.sin(now * 0.8);       // フィナーレでは、左右にゆっくり向きを変える
+  for (const it of [m, pres.campus]) {
+    const T = it.turn, k = 1 - Math.exp(-dt / SHOW_SCENE.smooth);
+    if (on && !T.touched) T.yawTo = (it === m ? 0.3 : 0.2) * Math.sin(now * (it === m ? 0.8 : 0.4));   // まだ触っていないときは、ゆっくり揺れて待つ
+    if (!on) T.tiltTo = 0;
+    T.yaw += (T.yawTo - T.yaw) * k; T.tilt += (T.tiltTo - T.tilt) * k;
+    it.holder.rotation.y = T.yaw; it.obj.rotation.x = (it === m ? 0 : SHOW_SCENE.campusTilt * DEG) + T.tilt;
+    const held = turn.hands.some(q => q.item === it) || (turn.drag && turn.drag.item === it);
+    T.glow += ((held ? 1 : on ? 0.18 + 0.07 * Math.sin(now * 2.4) : 0) - T.glow) * (1 - Math.exp(-dt * 8));
+    T.ring.material.opacity = T.glow; T.ring.visible = T.glow > 0.01;
+  }
 }
 
 function presBurst(worldPos, count = 60, confetti = false) {
@@ -3525,13 +3673,12 @@ function goStep(i, elapsed = 0) {
   } else if (s !== ST.TITLE && prev === ST.TITLE) { stopTitleScene(); stopBgm(); }
   if (s !== ST.BOSS || prev !== ST.BOSS) ui.cam.style.opacity = s === ST.TITLE ? TITLE_SCENE.cameraDim : 1;   // 宇宙を目立たせるため、カメラの映像を少し暗くする
   renderStandby();
-  setVisible(pres.title, s === ST.OBJECTS || s === ST.FINALE);   // ほかのものが主役の段階ではタイトルを隠す
-  setVisible(pres.mascot, s === ST.FINALE);
+  setVisible(pres.title, s === ST.FINALE);   // ほかのものが主役の段階ではタイトルを隠す
+  setVisible(pres.mascot, s === ST.CAMPUS || s === ST.FINALE);
   setVisible(pres.campus, s === ST.CAMPUS);
   $('credit').style.display = s === ST.CAMPUS ? 'block' : 'none';
   $('hatCredit').style.display = s === ST.HAT ? 'block' : 'none';
-  const cubes = (x) => x === ST.OBJECTS || x === ST.FINALE;
-  pres.items.forEach((it, k) => setVisible(it, cubes(s), cubes(s) && !cubes(prev) ? k * 0.35 : 0));
+  pres.items.forEach((it, k) => setVisible(it, s === ST.FINALE, s === ST.FINALE ? k * 0.12 : 0));   // 立方体はフィナーレだけに出る
   const inXR = renderer.xr.isPresenting;
   if (s === ST.MAGIC && prev !== ST.MAGIC && !inXR) showMsg('魔法の練習：指で円を描くと、正面の的へ火球。手を開いて前に出すと防御', 7000);
   if (s === ST.ARVR && prev !== ST.ARVR && !inXR) showMsg('左手にAR、右手にVRの板が乗ります。右手を握るとVR（もう一度握ると別の景色）、左手を握るとARに戻ります', 7000);
@@ -3542,6 +3689,7 @@ function goStep(i, elapsed = 0) {
   vis.palmMode = newPalmMode;
   if (newPalmMode) { clearHats(); magic.hands = []; vis.persons = []; vis.hasMask = false; }   // 手だけを認識する段階では、前に認識した人の形を残さない
   if (s !== prev && (hatStep(s) || hatStep(prev))) changeHatStage(s, prev);
+  if (s !== prev && (s === ST.CAMPUS || prev === ST.CAMPUS)) changeTurnStage(s === ST.CAMPUS);
   if (prev === ST.BOSS && s !== ST.BOSS) stopBoss();
   if (s === ST.MAGIC || s === ST.HAT) preloadBosses();   // ボスを裏で読み込んでおく
   if (s === ST.BOSS && prev !== ST.BOSS) { boss.synced = false; startBoss(); }
@@ -3549,7 +3697,7 @@ function goStep(i, elapsed = 0) {
   if (PARAM_AUDIENCE) $('btnSound').style.display = magicStep(s) || bgm.titleHere ? 'block' : 'none';
   if (s === ST.STANDBY) hatShow.id = null;
   if (s === ST.ARVR && !PARAM_AUDIENCE && DEBUG_TITLE == null) HAT_MODELS.forEach(d => getHat(d.id));   // 発表者は、帽子を前もって読み込んでおく
-  if (peopleStep(s) || newPalmMode) {   // 参加者のスマホでも人物モード（手の認識）を動かす
+  if (peopleStep(s) || newPalmMode || s === ST.CAMPUS) {   // 参加者のスマホでも人物モード（手の認識）を動かす
     if (!vis.pose && vis.status !== 'loading') loadVision(true);
     else if (vis.pose) { vis.enabled = true; updatePersonButtons(); }
   } else if (vis.enabled) {
@@ -3584,7 +3732,7 @@ function updatePresentation() {
   const T = pres.title;
   if (T.visible && !ts.root.visible) { titleFx.show.value = 1; titleFx.light.value = 0; shineTitle(T.mesh, now - T.appearAt, smooth(0, 0.8, now - T.appearAt), 0); }
   const tk = T.visible ? Math.max(0, easeOutBack(Math.max(0, now - T.appearAt) / 0.7)) : Math.max(0, 1 - Math.max(0, now - T.appearAt) / 0.3);
-  T.mesh.scale.setScalar(Math.max(0.001, tk));
+  T.mesh.scale.setScalar(Math.max(0.001, tk * fitScale(TITLE_SCENE.titleWidth * 1.13, 4)));   // 縦長の画面でも、端が切れないようにする
   T.obj.position.y = 0.35 + 0.08 * Math.sin(now * 1.5);
   T.mesh.lookAt(camera.position);
   // 立方体
@@ -3948,7 +4096,7 @@ $('btnXR').addEventListener('click', enterXR);
 
 // センサーがない端末用：ドラッグで見回す
 const drag = { on: false, x: 0, y: 0 };
-ui.canvas.addEventListener('pointerdown', (e) => { if (state.mode === 'present' && pres.dragLook) { drag.on = true; drag.x = e.clientX; drag.y = e.clientY; } });
+ui.canvas.addEventListener('pointerdown', (e) => { if (state.mode === 'present' && pres.dragLook && !turn.drag) { drag.on = true; drag.x = e.clientX; drag.y = e.clientY; } });
 window.addEventListener('pointerup', () => { drag.on = false; });
 window.addEventListener('pointermove', (e) => {
   if (!drag.on) return;
