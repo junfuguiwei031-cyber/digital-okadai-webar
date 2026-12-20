@@ -7,12 +7,24 @@
         ".read": true,
         ".write": "$room.matches(/^dokadai-[a-z0-9]+$/) && $room.length <= 28 && newData.exists() && (!data.exists() || newData.child('ts').val() > data.child('ts').val()) && newData.parent().parent().child('owner').child($room).isString() && newData.parent().parent().child('auth').child($room).child(newData.parent().parent().child('owner').child($room).val()).val() === newData.child('ts').val()",
         ".validate": "newData.hasChildren(['type', 'step', 'ts', 'stepAt'])",
-        "type": { ".validate": "newData.val() === 'step'" },
-        "step": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 30" },
-        "ts": { ".validate": "newData.isNumber()" },
-        "stepAt": { ".validate": "newData.isNumber()" },
-        "hat": { ".validate": "newData.isString() && newData.val().length <= 60" },
-        "$other": { ".validate": false }
+        "type": {
+          ".validate": "newData.val() === 'step'"
+        },
+        "step": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 30"
+        },
+        "ts": {
+          ".validate": "newData.isNumber()"
+        },
+        "stepAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "hat": {
+          ".validate": "newData.isString() && newData.val().length <= 60"
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "owner": {
@@ -26,6 +38,24 @@
         "$key": {
           ".write": "newData.exists() && newData.parent().parent().parent().child('owner').child($room).val() === $key",
           ".validate": "newData.isNumber()"
+        }
+      }
+    },
+    "hits": {
+      "$room": {
+        ".read": true,
+        "$id": {
+          ".write": "$room.matches(/^dokadai-[a-z0-9]+$/) && $room.length <= 28 && $id.matches(/^[a-z0-9]+$/) && $id.length === 10 && newData.exists() && root.child('rooms').child($room).exists() && (!data.exists() || newData.child('b').val() > data.child('b').val() || (newData.child('b').val() === data.child('b').val() && newData.child('n').val() >= data.child('n').val()))",
+          ".validate": "newData.hasChildren(['b', 'n'])",
+          "b": {
+            ".validate": "newData.isNumber()"
+          },
+          "n": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9999"
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       }
     }

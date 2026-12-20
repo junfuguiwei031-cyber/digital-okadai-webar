@@ -9,3 +9,8 @@ VR Background/
 models/hats_glb.zip
 # 帽子の配布ファイル一式（使うものだけ models/ に名前を変えて置く）
 models/hats_glb/
+# 攻撃の配布ファイル一式（使うものだけ models/ に名前を変えて置く）
+models/flying_slash_glb/
+models/vfx_orb_beam_lightning/
+# 使っていない。配布サイトの条件で、公開リポジトリには置けない
+models/archery_target*.glb

@@ -66,7 +66,7 @@
   #btnFace { padding: 20px; font-size: 21px; background: #ca8a04; }
   #bgmRow { margin-top: 12px; font-size: 13px; color: #cbd5e1; word-break: break-all; }
   #btnSound { position: fixed; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); z-index: 6; display: none; width: auto; margin: 0; padding: 10px 14px; font-size: 14px; }
-  #btnHatAgain { position: fixed; right: 10px; bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); z-index: 7; display: none; width: auto; margin: 0; padding: 12px 16px; }
+  #btnHatAgain, #btnBossSkip { position: fixed; right: 10px; bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); z-index: 7; display: none; width: auto; margin: 0; padding: 12px 16px; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
 </style>
 <script type="importmap">
@@ -122,9 +122,10 @@
 <div id="list" class="panel"></div>
 <div id="presBar"><button class="btn sub" id="btnPrev">◀ 戻る</button><button class="btn" id="btnNext">次へ ▶</button><button class="btn sub" id="btnCenter">正面に戻す</button><button class="btn sub" id="btnQR">QR</button></div>
 <div id="standby" class="panel"><div id="faceText"></div><button class="btn" id="btnFace"></button>
-  <div id="bgmRow"><span id="bgmName"></span><br><button class="btn small sub" id="btnBgmPick">BGMを選ぶ</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
+  <div id="bgmRow"><span id="bgmName" style="white-space:pre-line"></span><br><button class="btn small sub" id="btnBgmPick">タイトルの曲</button><button class="btn small sub" id="btnBgmMomo">鬼の桃の曲</button><button class="btn small sub" id="btnBgmSontyou">村長の曲</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
 <button class="btn sub" id="btnSound">🔇 音を出す</button>
 <button class="btn sub" id="btnHatAgain">🎩 帽子を選び直す</button>
+<button class="btn sub" id="btnBossSkip">⏩ ボス戦を進める</button>
 <div id="presStep" class="panel"></div>
 <button class="btn" id="btnXR">🥽 ゴーグルで見る</button>
 <div id="qrBox"><div class="card"><div style="font-weight:700;font-size:18px">スマホで参加しよう</div><canvas id="qrCanvas"></canvas><p id="qrUrl"></p><p style="color:#555">（画面をタップで閉じる）</p></div></div>
@@ -173,7 +174,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-19-magic2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-20-boss1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -185,6 +186,7 @@ const params = new URLSearchParams(location.search);
 const PARAM_PRESENT = params.get('mode') === 'present';
 const PARAM_AUDIENCE = params.get('audience') === '1';
 const PARAM_ROOM = (params.get('room') || '').replace(/[^a-zA-Z0-9_-]/g, '');   // 同じ場所に置いた spots.json を読む（なければ下の内蔵データ）
+const PARAM_BOT = Math.max(0, Math.min(60, Number(params.get('bot')) || 0));   // 確認用：ボス戦で自動で火球を撃つ（発表者の画面で20と書くと、20人いるように動く）
 const PARAM_LITE = params.get('lite') === '1';   // 重い端末用：星を最初から減らす
 // 確認用：?debugTitleTime=8 のように付けると、タイトルの段階の8秒の場面で止めて表示する（debugYaw=90 で右、debugPitch=-60 で下を向く）
 const DEBUG_TITLE = params.has('debugTitleTime') ? Math.max(0, Number(params.get('debugTitleTime')) || 0) : null;
@@ -511,7 +513,7 @@ function updateHud() {
       ? (sync.connected ? `発表者と同期中（${sync.via || '接続'}）：${PRES_STEPS[pres.step].name}`
         : !PARAM_ROOM ? 'スマホを動かして、周りを見回してみてください（このQRには部屋の番号がないため同期しません）'
         : `${sync.why || '発表者を探しています…'}（部屋 ${PARAM_ROOM}）`)
-      : `プレゼンモード：${PRES_STEPS[pres.step].name}　${sync.status}`;
+      : `プレゼンモード：${PRES_STEPS[pres.step].name}　${sync.status}${boss.on ? `　参加 ${Object.keys(boss.players).length}人　攻撃の中継：${boss.relayHits ? 'OK' : boss.relayHits === false ? '未設定' : '待機'}` : ''}`;
     ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人　帽子 ${tracks.filter(t => t.hatObj).length}人　指先 ${magic.hands.length}本` : '人物モード OFF';
     ui.status2.textContent = (pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`) + `　${APP_VERSION}`;
     return;
@@ -810,7 +812,7 @@ function runGesture(ts) {
     rackHands(hands, hands.map((_, i) => { const g = r.gestures && r.gestures[i] && r.gestures[i][0]; return g && g.score > 0.6 ? g.categoryName : 'None'; }));
     return;
   }
-  if (pres.step === ST.MAGIC && state.mode === 'present') {   // 魔法の帽子：円で火球、開いた手で防御（グーでは帽子は外れない）
+  if (magicStep(pres.step) && state.mode === 'present') {   // 魔法の帽子・ボス戦：円で火球、開いた手で防御（グーでは帽子は外れない）
     magicHands(hands, hands.map((_, i) => { const hd = (r.handednesses || r.handedness || [])[i], h = hd && hd[0]; return !h ? 0 : (h.categoryName === 'Right') !== VR_SCENE.handsSwapped ? 1 : -1; }));
     return;
   }
@@ -1120,7 +1122,7 @@ function changeHatStage(s, prev) {
     hatShow.pick = null; hatShow.aim = null; hatShow.pinned = false;
   }
   hatShow.changed = false;
-  fx.style.zIndex = s === ST.MAGIC ? (+getComputedStyle(hatCanvas).zIndex || 0) + 1 : '';   // 魔法の段階では、手と盾を帽子より手前に見せる
+  fx.style.zIndex = magicStep(s) ? (+getComputedStyle(hatCanvas).zIndex || 0) + 1 : '';   // 魔法の段階では、手と盾を帽子より手前に見せる
   for (const it of rack.items) hatScene.remove(it.obj);
   rack.items = []; rack.held = null; rack.flyUntil = 0;
   if (hatStep(s)) getHat(WIZARD_HAT.id);   // 先に作っておく
@@ -1232,13 +1234,14 @@ const MAGIC_SCENE = {
   chargeSec: 0.35,    // 魔法陣が出てから、火球が飛び出すまで
   flySec: 0.9,        // 火球が的に届くまでの長さ
   ball: [0.3, 0.85],  // 火球の大きさ（m）。手元と、的に届くとき
-  maxBalls: 4,        // 同時に飛ぶ火球の数（重い端末では2つ）
+  maxBalls: 8, maxBallsLow: 4,   // 同時に飛ぶ火球の数の上限（Low は重い端末）。火球に待ち時間はない
   sparks: 90, sparksLow: 30,     // 魔法陣から散る光の粒の数（重い端末では少なくする）
   slowFrame: 0.04,    // 1コマの描画の平均がこの秒数を超えたら、重い端末とみなす
   keepMs: 500,        // 持ち主の判定が一瞬とぎれても、同じ手とみなす長さ（ミリ秒）
   ownHand: 0.1,       // 手の大きさ（映像の長い辺の何倍か）がこれより大きければ、スマホを持つ人自身の手とみなす
   // 練習の的。distance：正面の何m先か、y：目の高さから何m上か、radius：半径（m）。mirror：鏡の画面（Surface）で出す場所（画面の何倍か）
   target: { distance: 7, y: 2.3, radius: 0.95, mirror: { x: 0.83, y: 0.34 } },
+  shieldSec: 1, shieldCoolSec: 2,  // 盾が出ている長さと、次に出せるまでの待ち時間（秒）
   shield: 2.1, shieldMax: 0.47,    // 盾の半径（手の大きさの何倍か）と、その上限（画面の短い辺の何倍か。丸い縁が見えるように）
   // 的からの反撃（防御の練習）。その端末で一度でも魔法を使ってから始まる。everySec：間隔（秒。0にすると出さない）、flySec：届くまでの長さ
   shot: { firstSec: 4, everySec: 9, warnSec: 1.1, flySec: 1.5, size: 0.5 },
@@ -1308,7 +1311,7 @@ function makeWizardHat() {
 }
 
 // 帽子が変わるときの光（帽子の手前に重ねる）
-const fire = { balls: [], shot: null, shotAt: 0, used: false, hits: 0, blocks: 0, target: null, swing: 0, swingV: 0, texts: [], shields: [], flashAt: 0, glowTex: null, flash: null, geo: new THREE.PlaneGeometry(1, 1) };
+const fire = { balls: [], shot: null, shotAt: 0, used: false, hits: 0, blocks: 0, target: null, swing: 0, swingV: 0, texts: [], shields: [], cool: {}, shakeAt: 0, flashAt: 0, glowTex: null, flash: null, geo: new THREE.PlaneGeometry(1, 1) };
 function glowTexture() {
   if (fire.glowTex) return fire.glowTex;
   const cv = document.createElement('canvas'); cv.width = cv.height = 256;
@@ -1354,10 +1357,12 @@ function makeFireMesh(color) {
   mesh.renderOrder = 30; mesh.frustumCulled = false; mesh.visible = false; hatScene.add(mesh);
   return mesh;
 }
-function castFireball(x, y, r, gold) {
-  if (fire.balls.length >= (fireLow() ? 2 : MAGIC_SCENE.maxBalls)) return;
+// mine：自分（Surfaceでは代表者）が撃った火球か。スマホに映った代表者の火球は、見えるだけで数えない
+function castFireball(x, y, r, gold, mine = true) {
+  if (fire.balls.length >= (fireLow() ? MAGIC_SCENE.maxBallsLow : MAGIC_SCENE.maxBalls)) return;
   fire.used = true;
-  fire.balls.push({ from: screenDir(x, y).multiplyScalar(1.1).add(camera.position), gold, mesh: makeFireMesh(gold ? 'gold' : 'blue'), start: performance.now() + MAGIC_SCENE.chargeSec * 1000 });
+  fire.balls.push({ from: screenDir(x, y).multiplyScalar(1.1).add(camera.position), gold, mine, mesh: makeFireMesh(gold ? 'gold' : 'blue'), start: performance.now() + MAGIC_SCENE.chargeSec * 1000 });
+  sfx('cast');
 }
 // 空間の中の点が、画面のどこに、どのくらいの大きさで見えるか（後ろにあるときは null）
 function toScreen(pos, size) {
@@ -1403,12 +1408,14 @@ function updateTarget(dt) {
   g.scale.setScalar(1 + warn * 0.16 + (warn ? Math.sin(now / 22) * 0.025 : 0));
 }
 function updateFire(now) {
-  const M = MAGIC_SCENE, W = fx.width, H = fx.height, to = targetPos();
+  const M = MAGIC_SCENE, W = fx.width, H = fx.height, inBoss = pres.step === ST.BOSS, to = inBoss ? bossChest() : targetPos();
   for (let i = fire.balls.length - 1; i >= 0; i--) {
     const b = fire.balls[i], p = (now - b.start) / 1000 / M.flySec;
     if (p < 0) continue;
     if (p >= 1) {   // 的に命中
       dropBall(b); fire.balls.splice(i, 1);
+      if (inBoss) { bossTakeBall(b, to); continue; }
+      sfx('hit');
       fire.hits++; fire.swingV -= 9; presBurst(to, fireLow() ? 30 : 70);
       const q = toScreen(to, M.target.radius); if (q) { burstSparks(q.x, q.y, b.gold); floatText(q.x, q.y - q.px * 1.3, `命中！ ${fire.hits}`, b.gold ? '#ffe27a' : '#a9dcff'); }
       continue;
@@ -1418,7 +1425,7 @@ function updateFire(now) {
   }
   // 的からの反撃。盾を出していれば防げる
   const S = M.shot;
-  if (S.everySec && fire.used) {
+  if (S.everySec && fire.used && !inBoss) {
     if (!fire.shotAt) fire.shotAt = now + S.firstSec * 1000;
     if (!fire.shot && now > fire.shotAt) fire.shot = { start: now + S.warnSec * 1000, mesh: makeFireMesh('enemy') };
   }
@@ -1426,8 +1433,8 @@ function updateFire(now) {
     const p = (now - fire.shot.start) / 1000 / S.flySec, guard = fire.shields.find(h => h.on && h.k > 0.6);
     if (p >= (guard ? 0.88 : 1)) {
       dropBall(fire.shot); fire.shot = null; fire.shotAt = now + S.everySec * 1000;
-      if (guard) { guard.hitAt = now; fire.blocks++; burstSparks(guard.x, guard.y, false); floatText(guard.x, Math.max(70, guard.y - guard.size * 2.5), '防いだ！', '#9ff3ff', 1.3); }
-      else { fire.flashAt = now; floatText(W / 2, H * 0.42, '手を開いて防御しよう', '#ffd0ea'); }
+      if (guard) { guard.hitAt = now; fire.blocks++; sfx('block'); burstSparks(guard.x, guard.y, false); floatText(guard.x, Math.max(70, guard.y - guard.size * 2.5), '防いだ！', '#9ff3ff', 1.3); }
+      else { fire.flashColor = '#ff7ac2'; fire.flashAt = now; sfx('hurt'); floatText(W / 2, H * 0.42, '手を開いて防御しよう', '#ffd0ea'); }
     } else {
       const aim = guard ? screenDir(guard.x, guard.y) : screenDir(W / 2, H / 2);
       placeFire(fire.shot.mesh, to.clone().lerp(aim.multiplyScalar(0.45).add(camera.position), Math.pow(p, 1.3)), S.size, (now - fire.shot.start) / 1000, 290);
@@ -1438,9 +1445,532 @@ function updateFire(now) {
   if (on && !fire.flash) { fire.flash = new THREE.Mesh(fire.geo, new THREE.MeshBasicMaterial({ color: '#ff7ac2', transparent: true, depthTest: false })); fire.flash.renderOrder = 40; hatScene.add(fire.flash); }
   if (fire.flash) {
     fire.flash.visible = on;
-    if (on) { fire.flash.material.opacity = (calmMotion ? 0.18 : M.flash) * Math.pow(1 - f / M.flashSec, 1.6); fire.flash.position.set(W / 2, -H / 2, 1600); fire.flash.scale.set(W * 1.1, H * 1.1, 1); }
+    if (on) { fire.flash.material.color.set(fire.flashColor || '#ff7ac2'); fire.flash.material.opacity = (calmMotion ? 0.18 : M.flash) * Math.pow(1 - f / M.flashSec, 1.6); fire.flash.position.set(W / 2, -H / 2, 1600); fire.flash.scale.set(W * 1.1, H * 1.1, 1); }
   }
-  shakeScreen(f < M.shakeSec && !calmMotion ? M.shake * (1 - f / M.shakeSec) : 0, now);
+  const sk = Math.min(f, fire.shakeAt ? (now - fire.shakeAt) / 1000 : 9);   // 揺れ（防げなかったとき・ボスの着地や雷）
+  shakeScreen(sk < M.shakeSec && !calmMotion ? M.shake * (1 - sk / M.shakeSec) : 0, now);
+}
+
+// ===== シーン3-3「ボス戦」：1戦目は鬼の桃、2戦目は村長。全員の火球で、共通の体力を減らす =====
+// 進行（場面と体力）は発表者の端末が決めて配る。攻撃の順番と時刻は場面の始まりからの秒数で決まるので、全員の画面で同じ攻撃が出る
+// 参加者の端末から送るのは、命中した火球の数だけ（映像は送らない）
+const BOSS_SCENE = {
+  hitsPerPerson: 9,      // ボス1体を倒すのに必要な命中の数（1人あたり。参加している人数で自動で割る）
+  hurrySec: 40,          // 戦いがこの秒数を超えたら、1発の威力をだんだん大きくする（長引かないようにするため）
+  hurryMax: 4,           // その威力の上限（何倍か）
+  hpSendSec: 0.8,        // 発表者が、減った体力を配る間隔（秒）
+  hitSendSec: 1.2,       // 参加者が、命中の数を送る間隔（秒）
+  maxRate: 3,            // 1台から数える命中の数の上限（1秒あたり。いたずら対策）
+  // 置く場所。scale：大きさ（1で身長3m）、distance：正面の何m先、y：足もとの高さ（目の高さから m）。前に立つ人の頭の少し上に浮かべる
+  place: { scale: 1.1, distance: 9, y: -0.3 },
+  mirror: { x: 0.77, foot: 0.86, height: 0.62, turn: -16 },   // 鏡の画面（Surface）での場所と高さ（画面の何倍か）、turn：人のいる方への傾き（度）
+  dim: { fight: 0.8, dark: 0.34, win: 1 },     // カメラ映像の明るさ（登場シーンでは暗くする）
+  guardAfter: 0.24,      // 攻撃が届いてからこの秒数までに盾が出れば、防げたことにする（認識の遅れの分）
+  // 場面。sec：長さ（秒）。戦いの場面は、体力がなくなるまで続く
+  phases: [
+    { id: 'in', boss: 'momo', sec: 6 }, { id: 'fight', boss: 'momo' }, { id: 'down', boss: 'momo', sec: 4.6 },
+    { id: 'in', boss: 'sontyou', sec: 12.88 },   // 村長の曲が盛り上がる瞬間（12.88秒）に、目覚めて戦いが始まる
+    { id: 'fight', boss: 'sontyou' }, { id: 'down', boss: 'sontyou', sec: 4.6 }, { id: 'win', boss: null },
+  ],
+  bosses: {
+    momo: { name: '鬼の桃', label: '第1戦', url: 'models/mdl_boss_momo_v02.glb', chest: 0.5, color: '#ff4a3a', attacks: ['slashH', 'slashV'], first: 2.4, every: 5 },
+    sontyou: { name: '村長', label: '最終戦', url: 'models/mdl_boss_sontyou_v02.glb', chest: 0.68, color: '#ffd76a', attacks: ['beam', 'thunder', 'orb'], first: 3.6, every: 6.2 },
+  },
+  // 攻撃。release：動き出してから放つまで、fly：届くまで、hold：出し続ける長さ（どれも秒）
+  attacks: {
+    slashH: { name: '横なぎの斬撃', release: 0.74, fly: 1.25 },
+    slashV: { name: '縦の三連斬', release: 0.78, fly: 1.05 },
+    beam: { name: '光線', release: 1.36, fly: 0.2, hold: 1.0 },
+    thunder: { name: '雷', release: 1.66, fly: 0.1, hold: 0.7 },
+    orb: { name: '光の球', release: 0.98, fly: 3.4 },
+  },
+  // BGM。file：この場所にあれば使う（公開ページには置かない）、volume：大きさ、loop：曲の終わりまで来たら戻る秒数
+  bgm: {
+    momo: { file: 'BGM 効果音/openmindaudio-japanese-gaming-boss-battle-music-624650.mp3', volume: 0.6, loop: 11 },
+    sontyou: { file: 'BGM 効果音/johnnybacon156-the-final-hour-467327.mp3', volume: 0.8, loop: 12.88 },
+  },
+  sfxVolume: 0.5,
+};
+// 攻撃と演出の3D（CC0。3DAssets.dev）。色は使うときに塗り替える
+// 斬撃だけは、モデルではなく光の刃を計算で描く（厚みのある模型より、飛ぶ斬撃らしく見えるため）
+const BOSS_FX = { beam: 'models/mdl_fx_beam_v01.glb', charge: 'models/mdl_fx_charge_v01.glb',
+  orb: 'models/mdl_fx_orb_v01.glb', bolt: 'models/mdl_fx_lightning_v01.glb', arc: 'models/mdl_fx_lightning_arc_v01.glb' };
+const boss = { on: false, p: 0, at: 0, hp: 1, shownHp: 1, models: {}, loading: {}, cur: null, fx: {}, atk: null, done: -1, id: 0, players: {}, myHits: 0, sentHits: -1, sentAt: 0, hpSentAt: 0, hpSent: 1,
+  me: '', es: null, relayHits: null, hitAt: 0, won: 0, banner: null, marks: {}, botAt: 0, hudY: 70, hudAt: 0 };
+for (let i = 0; i < 10; i++) boss.me += 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)];   // この端末の番号（毎回でたらめに決める。個人の情報は入らない）
+
+const bossPhase = () => BOSS_SCENE.phases[boss.p];
+const bossTime = () => (performance.now() - boss.at) / 1000;   // 今の場面が始まってからの秒数
+
+// ----- 読み込み -----
+function loadBoss(id) {
+  return boss.loading[id] = boss.loading[id] || loadRetry(BOSS_SCENE.bosses[id].url).then(g => {
+    const root = new THREE.Group(), mats = []; root.add(g.scene); root.visible = false; scene.add(root);
+    g.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.material.envMap = roomEnvMap(); o.material.envMapIntensity = 0.9; mats.push(o.material); } });
+    const mixer = new THREE.AnimationMixer(g.scene), acts = {};
+    for (const c of g.animations) { const a = acts[c.name] = mixer.clipAction(c); if (c.name !== 'idle') { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; } }
+    const m = { id, root, inner: g.scene, mats, mixer, acts, play: null, hands: ['handL', 'handR'].map(n => g.scene.getObjectByName(n)) };
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: BOSS_SCENE.bosses[id].color, transparent: true, depthWrite: false, opacity: 0 })); glow.position.set(0, 1.7, -0.9); glow.scale.setScalar(6); root.add(glow); m.glow = glow;
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(1.5, 48), new THREE.MeshBasicMaterial({ map: circleTexture(BOSS_SCENE.bosses[id].color), transparent: true, depthWrite: false, side: THREE.DoubleSide }));   // 足もとの魔法陣
+    floor.rotation.x = -Math.PI / 2; floor.position.y = -0.02; root.add(floor); m.floor = floor;
+    return boss.models[id] = m;
+  }).catch(e => { boss.loading[id] = null; reportError(`ボスの読み込み（${id}）`, e); return null; });
+}
+function circleTexture(color) {
+  const cv = document.createElement('canvas'), c = cv.getContext('2d'), o = 256; cv.width = cv.height = 512;
+  const g = c.createRadialGradient(o, o, 30, o, o, 250); g.addColorStop(0, color + '55'); g.addColorStop(0.8, color + '22'); g.addColorStop(1, color + '00'); c.fillStyle = g; c.fillRect(0, 0, 512, 512);
+  c.strokeStyle = color; c.shadowColor = color; c.shadowBlur = 12;
+  for (const [r, w] of [[238, 7], [214, 3], [140, 3]]) { c.lineWidth = w; c.beginPath(); c.arc(o, o, r, 0, 7); c.stroke(); }
+  c.lineWidth = 3; for (const off of [0, Math.PI / 3]) { c.beginPath(); for (let i = 0; i < 3; i++) c.lineTo(o + Math.cos(off + i * Math.PI * 2 / 3) * 214, o + Math.sin(off + i * Math.PI * 2 / 3) * 214); c.closePath(); c.stroke(); }
+  for (let i = 0; i < 36; i++) { const a = i * Math.PI / 18; c.beginPath(); c.moveTo(o + Math.cos(a) * 217, o + Math.sin(a) * 217); c.lineTo(o + Math.cos(a) * (i % 3 ? 224 : 234), o + Math.sin(a) * (i % 3 ? 224 : 234)); c.stroke(); }
+  return new THREE.CanvasTexture(cv);
+}
+// 攻撃の部品。光って見えるよう、明かりの影響を受けない素材に替える
+function loadBossFx(key) {
+  return boss.loading['fx-' + key] = boss.loading['fx-' + key] || loadRetry(BOSS_FX[key]).then(g => {
+    const box = new THREE.Box3().setFromObject(g.scene), c = box.getCenter(new THREE.Vector3());
+    if (key === 'bolt') c.y = 0;   // 雷は、落ちる点を原点のままにする
+    g.scene.position.sub(c); const w = new THREE.Group(); w.add(g.scene); boss.fx[key] = w;
+  }).catch(e => { boss.loading['fx-' + key] = null; reportError(`攻撃の読み込み（${key}）`, e); });
+}
+const FX_COLORS = { beam: ['#fffbe0', '#ffc93a'], charge: ['#fffbe0', '#ffc93a'], orb: ['#ffffff', '#ffb52e'], bolt: ['#ffffff', '#8fb4ff'], arc: ['#ffffff', '#8fb4ff'] };
+function bossFx(key, opacity = 1) {
+  const src = boss.fx[key]; if (!src) return null;
+  const o = src.clone(true), [core, edge] = FX_COLORS[key];
+  o.traverse(m => { if (m.isMesh) { m.frustumCulled = false; m.renderOrder = 6; m.material = new THREE.MeshBasicMaterial({ color: /core|silver/.test(m.material.name) ? core : edge, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }); } });
+  return o;
+}
+// 斬撃：外側の縁が白く光り、内側へ尾を引いて消える三日月
+let slashGeo = null;
+function slashMesh(color, edge) {
+  if (!slashGeo) {
+    const N = 48, pos = [], uv = [], idx = [];
+    for (let i = 0; i <= N; i++) { const u = i / N, a = (u - 0.5) * 2.5, w = 0.42 * Math.pow(Math.sin(Math.PI * u), 0.8); for (const v of [0, 1]) { const R = 1 - w * (1 - v); pos.push(Math.sin(a) * R, Math.cos(a) * R - 0.72, 0); uv.push(u, v); } }
+    for (let i = 0; i < N; i++) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    slashGeo = new THREE.BufferGeometry(); slashGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); slashGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); slashGeo.setIndex(idx);
+  }
+  const lin = (c) => ({ value: new THREE.Color().setStyle(c, THREE.LinearSRGBColorSpace) });
+  const m = new THREE.Mesh(slashGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: { uA: { value: 1 }, uT: { value: 0 }, uC: lin(color), uE: lin(edge) },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec2 vUv; uniform float uA, uT; uniform vec3 uC, uE;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
+      float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+      void main() {
+        float v = vUv.y, tip = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
+        float streak = n(vec2(vUv.x * 34.0, v * 2.2 + uT * 5.0)) * 0.6 + n(vec2(vUv.x * 80.0, v * 3.0 + uT * 8.0)) * 0.4;
+        float body = pow(v, 1.5) * (0.45 + 0.75 * streak), rim = smoothstep(0.74, 0.9, v) * smoothstep(1.0, 0.965, v);
+        vec3 c = mix(uC * (0.75 + 0.5 * v), uE, clamp(rim + smoothstep(0.62, 0.85, v) * 0.35, 0.0, 1.0));
+        gl_FragColor = vec4(c, clamp(body + rim, 0.0, 1.0) * mix(tip, 1.0, 0.25) * smoothstep(1.0, 0.985, v) * uA);
+      }` }));
+  m.frustumCulled = false; m.renderOrder = 7; return m;
+}
+// 光線の外側の光：真ん中ほど明るく、ふちがぼけた筒（先へ行くほど細い）
+let beamGeo = null;
+function beamMesh() {
+  if (!beamGeo) { beamGeo = new THREE.CylinderGeometry(0.12, 0.5, 1, 32, 1, true); beamGeo.rotateX(Math.PI / 2); }
+  const m = new THREE.Mesh(beamGeo, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uA: { value: 1 }, uT: { value: 0 } },
+    vertexShader: 'varying vec3 vN, vP; varying vec2 vUv; void main() { vUv = uv; vec4 p = modelViewMatrix * vec4(position, 1.0); vP = p.xyz; vN = normalMatrix * normal; gl_Position = projectionMatrix * p; }',
+    fragmentShader: `varying vec3 vN, vP; varying vec2 vUv; uniform float uA, uT;
+      void main() { float f = abs(dot(normalize(vN), normalize(vP))); float w = 0.85 + 0.15 * sin(vUv.y * 60.0 - uT * 50.0 + sin(vUv.x * 25.0) * 1.5);
+        vec3 c = mix(vec3(1.0, 0.62, 0.12), vec3(1.0, 0.96, 0.78), pow(f, 2.2)); gl_FragColor = vec4(c, smoothstep(0.0, 0.55, f) * w * smoothstep(1.0, 0.97, vUv.y) * uA); }` }));
+  m.frustumCulled = false; m.renderOrder = 7; return m;
+}
+function bossGlow(color, size) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); s.scale.setScalar(size); s.renderOrder = 5; return s; }
+function fxOpacity(o, v) { o.traverse(m => { if (m.material) m.material.opacity = v; }); }
+function preloadBosses() { Object.keys(BOSS_SCENE.bosses).forEach(loadBoss); Object.keys(BOSS_FX).forEach(loadBossFx); }
+
+// ----- 場面の進行 -----
+function startBoss() {
+  Object.assign(boss, { on: true, p: 0, at: performance.now(), hp: 1, shownHp: 1, id: pres.stepAt, players: {}, myHits: 0, sentHits: -1, hpSent: 1, won: 0, marks: {}, done: -1, relayHits: null });
+  preloadBosses(); if (!PARAM_AUDIENCE) hitsSubscribe();
+  enterBossPhase(0, 0);
+}
+function stopBoss() {
+  boss.on = false; clearBossAttack(); stopBgm();
+  for (const m of Object.values(boss.models)) m.root.visible = false;
+  if (boss.es) { boss.es.close(); boss.es = null; }
+  boss.cur = null; boss.banner = null;
+}
+// elapsed：その場面が始まってから、すでにたっている秒数
+function enterBossPhase(p, elapsed = 0) {
+  boss.p = Math.max(0, Math.min(BOSS_SCENE.phases.length - 1, p));
+  const ph = bossPhase(), B = ph.boss && BOSS_SCENE.bosses[ph.boss];
+  boss.at = performance.now() - elapsed * 1000; boss.done = -1; boss.marks = {}; boss.hitAt = 0;
+  if (ph.id !== 'down') { boss.hp = 1; boss.shownHp = ph.id === 'in' ? 0 : 1; } else boss.hp = 0;
+  clearBossAttack(); fire.balls.forEach(dropBall); fire.balls = [];
+  if (ph.id === 'in') for (const m of Object.values(boss.models)) { m.mixer.stopAllAction(); m.play = null; }   // 前の動きを残さない
+  if (ph.id === 'fight') { boss.fightAt = performance.now(); showBossBanner(ph.boss === 'momo' ? '戦い、開始！' : B.name, ph.boss === 'momo' ? '指で円を描いて火球　手を開くと1秒だけ盾' : '最終戦', B.color, 2200); if (elapsed < 1 && ph.boss === 'sontyou') bossBurst(); }
+  if (ph.id === 'win') showBossBanner('勝利！', 'みんなの魔法で、ボスを倒しました', '#ffe27a', 9000);
+  ui.cam.style.opacity = ph.id === 'win' ? BOSS_SCENE.dim.win : ph.id === 'in' && ph.boss === 'sontyou' ? BOSS_SCENE.dim.dark : BOSS_SCENE.dim.fight;
+  // 曲：登場の場面の頭から鳴らし、戦いの間もそのまま続ける
+  if (ph.id === 'in') playSong(ph.boss, elapsed);
+  else if (ph.id === 'fight') { if (bgm.song !== ph.boss || !bgm.src) playSong(ph.boss, elapsed + bossIntroSec(ph.boss)); }
+  else stopBgm(1.6);
+  if (!PARAM_AUDIENCE) syncBroadcast();
+}
+function bossIntroSec(id) { return BOSS_SCENE.phases.find(q => q.id === 'in' && q.boss === id).sec; }
+function showBossBanner(text, sub, color, ms = 2600) { boss.banner = { text, sub, color, at: performance.now(), ms }; }
+// 一度だけ行うこと（場面の中の秒数 t を過ぎたとき）。大きく過ぎていたら（途中から参加したとき）行わない
+function bossMark(name, t, fn) { const now = bossTime(); if (boss.marks[name] || now < t) return; boss.marks[name] = true; if (now - t < 0.6) fn(); }
+// 発表者：手動で次の場面へ（ボタンか B キー）
+function skipBoss() { if (!boss.on || PARAM_AUDIENCE) return; if (boss.p < BOSS_SCENE.phases.length - 1) enterBossPhase(boss.p + 1); }
+$('btnBossSkip').addEventListener('click', skipBoss);
+
+// 合図に入れる文字（場面の番号：たった時間：体力）。中継の決まりを変えずに済むよう、帽子の名前の欄に入れて送る
+function bossCode() { return `boss:${boss.p}:${Math.round(bossTime() * 1000)}:${Math.round(boss.hp * 1000)}`; }
+// 参加者：届いた進行に合わせる。late：届くまでにかかった秒数
+function applyBossCode(code, stepAt, late) {
+  const m = /^boss:(\d+):(\d+):(\d+)$/.exec(code || ''); if (!m || !boss.on) return;
+  const p = +m[1], t = +m[2] / 1000 + late, hp = Math.min(1, +m[3] / 1000);
+  if (p >= BOSS_SCENE.phases.length) return;
+  if (boss.id !== stepAt) { boss.id = stepAt; boss.myHits = 0; boss.sentHits = -1; }
+  if (p !== boss.p || !boss.synced) { boss.synced = true; enterBossPhase(p, t); } else if (Math.abs(bossTime() - t) > 0.5) boss.at = performance.now() - t * 1000;
+  if (bossPhase().id === 'fight' && hp < boss.hp) { if (boss.hp - hp > 0.004) bossHitFx(Math.min(3, Math.ceil((boss.hp - hp) * 25))); boss.hp = hp; }
+}
+
+// ----- 命中の数（参加者 → 発表者）-----
+const hitsUrl = (id = '') => `${RELAY_DB_URL}/hits/${PARAM_AUDIENCE ? PARAM_ROOM : presenterRoomId()}${id && '/' + id}.json`;
+function sendHits(now) {
+  if (!PARAM_AUDIENCE || !PARAM_ROOM || !boss.synced || now - boss.sentAt < BOSS_SCENE.hitSendSec * 1000 || boss.sentHits === boss.myHits) return;
+  boss.sentAt = now; boss.sentHits = boss.myHits;   // 最初は0を送って、参加していることだけを伝える
+  const msg = { b: boss.id, n: boss.myHits };
+  try { if (sync.conn && sync.conn.open) sync.conn.send({ type: 'hits', id: boss.me, ...msg }); } catch (e) { /* 中継で届く */ }
+  if (RELAY_DB_URL && boss.relayHits !== false) fetch(hitsUrl(boss.me) + '?print=silent', { method: 'PUT', body: JSON.stringify(msg) }).then(r => { if (r.ok) boss.relayHits = true; else if (r.status === 401 || r.status === 403) boss.relayHits = false; }).catch(() => { boss.sentHits = -1; });
+}
+// 発表者：届いた数を体力に反映する。数は「合計」で届くので、2つの経路から同じものが届いても二重には数えない
+function takeHits(id, d) {
+  if (!boss.on || PARAM_AUDIENCE || !d || d.b !== boss.id || !Number.isFinite(d.n) || typeof id !== 'string' || id.length > 20) return;
+  const now = performance.now(), P = boss.players[id] = boss.players[id] || { n: 0, at: now - 1000 };
+  const add = Math.min(Math.max(0, Math.floor(d.n) - P.n), Math.ceil((now - P.at) / 1000 * BOSS_SCENE.maxRate) + 1);
+  if (d.n > P.n) { P.n = Math.floor(d.n); P.at = now; }
+  if (add > 0) { bossDamage(add); bossHitFx(Math.min(3, add)); }
+}
+function hitsSubscribe() {
+  if (!RELAY_DB_URL || boss.es) return;
+  const es = boss.es = new EventSource(hitsUrl());
+  const got = (ev) => {
+    let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+    if (!d || !d.data) return;
+    const k = d.path.split('/')[1];
+    if (k) takeHits(k, d.data); else for (const id in d.data) takeHits(id, d.data[id]);
+  };
+  es.addEventListener('put', got); es.addEventListener('patch', got); es.onopen = () => { boss.relayHits = true; }; es.onerror = () => { if (es.readyState === 2) boss.relayHits = false; };
+}
+const bossCrew = () => Math.max(1, Object.keys(boss.players).length);   // 参加している人数
+function bossDamage(hits) {
+  if (PARAM_AUDIENCE || bossPhase().id !== 'fight' || boss.hp <= 0) return;
+  const over = (performance.now() - boss.fightAt) / 1000 - BOSS_SCENE.hurrySec, power = Math.min(BOSS_SCENE.hurryMax, 1 + Math.max(0, over) / 12);
+  boss.hp = Math.max(0, boss.hp - hits * power / (BOSS_SCENE.hitsPerPerson * bossCrew()));
+}
+
+// ----- 場所 -----
+// ボスの足もとの場所・大きさ・向き
+function placeBoss(m, rise) {
+  const P = BOSS_SCENE.place, M = BOSS_SCENE.mirror, r = m.root;
+  if (vis.mirror) {
+    const d = screenDir(window.innerWidth * M.x, window.innerHeight * M.foot), f = camera.getWorldDirection(new THREE.Vector3());
+    r.position.copy(camera.position).addScaledVector(d, P.distance / Math.max(0.2, d.dot(f)));
+    r.scale.setScalar(2 * P.distance * Math.tan(camera.fov * DEG / 2) * M.height / 3);
+  } else { r.position.copy(pres.root.localToWorld(new THREE.Vector3(0, P.y, -P.distance))); r.scale.setScalar(P.scale); }
+  r.rotation.set(0, Math.atan2(camera.position.x - r.position.x, camera.position.z - r.position.z) + (vis.mirror ? M.turn * DEG : 0), 0);
+  r.position.y += rise;
+}
+function bossChest() {
+  const m = boss.cur; if (!m) return targetPos();
+  return m.root.localToWorld(new THREE.Vector3(0, 3 * BOSS_SCENE.bosses[m.id].chest, 0.25));
+}
+const bossHands = (m) => { const a = m.hands.map(h => h ? h.getWorldPosition(new THREE.Vector3()) : bossChest()); return { L: a[0], R: a[1], mid: a[0].clone().add(a[1]).multiplyScalar(0.5) }; };
+// 防御に使う盾：スマホでは自分の手、Surfaceでは帽子をかぶった人の手
+const myGuard = () => fire.shields.find(h => h.on && h.k > 0.4 && (h.own || vis.mirror));
+// 攻撃が向かう画面の場所：盾があれば盾、Surfaceでは代表者の体、スマホでは画面の真ん中
+function aimPoint(guard) {
+  const W = window.innerWidth, H = window.innerHeight, vr = videoRect(), n = vis.mirror && hatShow.pick && vr ? noseOf(hatShow.pick) : null;
+  const x = guard ? guard.x : n ? vr.x + n.x * vr.w : W / 2, y = guard ? guard.y : n ? Math.min(H * 0.8, vr.y + n.y * vr.h + H * 0.2) : H * 0.55;
+  return { x, y, pos: screenDir(x, y).multiplyScalar(vis.mirror ? 2.4 : 1.1).add(camera.position), size: vis.mirror ? 1.25 : 0.75 };
+}
+
+// ----- ボスの動き -----
+function bossPlay(m, name, at = 0, fade = 0.14) {
+  const a = m.acts[name]; if (!a || m.play === name) return;
+  const old = m.play && m.acts[m.play]; m.play = name;
+  a.reset(); a.time = Math.min(at, a.getClip().duration - 0.01); a.play();
+  if (old && old !== a) { old.fadeOut(fade); a.fadeIn(fade); }
+}
+// 体の見え方。shade：明るさ（0で影だけ）、white：光る強さ、solid：0〜1で粒になって消える
+function bossLook(m, shade, white, solid, color) {
+  for (const k of m.mats) {
+    k.color.setScalar(shade); k.envMapIntensity = 0.9 * shade; k.emissive.set(color || '#ffffff').multiplyScalar(white);
+    const hash = solid < 0.999; if (k.alphaHash !== hash) { k.alphaHash = hash; k.needsUpdate = true; } k.opacity = solid;
+  }
+  m.floor.material.opacity = solid * 0.9;
+}
+function bossHitFx(n) {
+  const m = boss.cur; if (!m || !m.root.visible) return;
+  boss.hitAt = performance.now(); sfx('hit');
+  for (let i = 0; i < n; i++) {
+    const q = toScreen(m.root.localToWorld(new THREE.Vector3((Math.random() - 0.5) * 0.9, 0.8 + Math.random() * 1.7, 0.4)), 0.4);
+    if (q) burstSparks(q.x, q.y, Math.random() < 0.5, 0.15);
+  }
+}
+// 村長が目覚める瞬間：1回だけ大きく光り、輪が広がる
+function bossBurst() {
+  boss.burstAt = performance.now(); fire.flashColor = '#fff3c8'; fire.flashAt = performance.now(); sfx('burst');
+  const m = boss.cur || boss.models.sontyou; if (m) presBurst(m.root.localToWorld(new THREE.Vector3(0, 1.8, 0.3)), fireLow() ? 60 : 220);
+}
+
+// 毎コマの更新
+function updateBoss(dt) {
+  if (!boss.on) return;
+  const now = performance.now(); let ph = bossPhase(), t = bossTime();
+  // 発表者：場面を進める。参加者は、合図が少し遅れても登場シーンから戦いへは自分で進む（次の合図で合わせ直す）
+  const over = ph.sec && t >= ph.sec;
+  if (over && (!PARAM_AUDIENCE || ph.id === 'in')) { const rest = t - ph.sec; enterBossPhase(boss.p + 1, rest < 1 ? rest : 0); }
+  else if (!PARAM_AUDIENCE && ph.id === 'fight' && boss.hp <= 0) enterBossPhase(boss.p + 1);
+  else if (!PARAM_AUDIENCE && Math.abs(boss.hp - boss.hpSent) > 0.0005 && now - boss.hpSentAt > BOSS_SCENE.hpSendSec * 1000) { boss.hpSent = boss.hp; boss.hpSentAt = now; syncBroadcast(); }
+  ph = bossPhase(); t = bossTime(); sendHits(now); bossBot(now);
+  boss.shownHp += ((ph.id === 'in' ? clamp01((t - 3.8) / 1.6) : boss.hp) - boss.shownHp) * Math.min(1, dt * (ph.id === 'in' ? 12 : 5));
+  const m = boss.models[ph.boss] || null; if (ph.boss && !m) loadBoss(ph.boss);
+  for (const k of Object.values(boss.models)) if (k !== m) k.root.visible = false;
+  boss.cur = m;
+  if (ph.id === 'win') {
+    bossMark('win', 0.1, () => sfx('win'));
+    for (let i = 0; i < 5; i++) bossMark('conf' + i, 0.2 + i * 1.6, () => presBurst(camera.position.clone(), fireLow() ? 90 : 260, true));
+  }
+  if (!m) return;
+  m.root.visible = true; if (!m.placed) { m.placed = true; placeBoss(m, 0); }
+  const B = BOSS_SCENE.bosses[ph.boss]; let rise = 0, shade = 1, white = 0, solid = 1, glow = 0.28;
+  if (ph.id === 'in' && ph.boss === 'momo') {
+    // 鬼の桃：空から落ちてきて、ほえる（曲が大きくなる3.4秒に着地）
+    const k = clamp01((t - 2.5) / 0.9); rise = 9 * (1 - k * k); m.root.visible = t > 2.5;
+    if (t < 3.7) bossPlay(m, 'idle'); else if (t < 5.4) bossPlay(m, 'roar', t - 3.7); else bossPlay(m, 'idle');
+    bossMark('land', 3.4, () => { sfx('land'); fire.shakeAt = now; presBurst(m.root.position.clone(), fireLow() ? 40 : 120); });
+    bossMark('roar', 4.3, () => { sfx('roar'); fire.shakeAt = now; });
+    bossMark('name', 3.6, () => showBossBanner(B.name, B.label, B.color, 2300));
+  } else if (ph.id === 'in') {
+    // 村長：暗がりに影が降りてきて、金の光を集め、曲の盛り上がりで目覚める
+    const k = smooth(1.5, 10.5, t); rise = 3.2 * (1 - k); solid = smooth(1.2, 4.5, t); shade = 0.05 + 0.2 * smooth(6, 12.4, t); white = 0; m.root.visible = t > 1.2;
+    glow = 0.1 + 0.75 * smooth(4, 12.6, t); bossPlay(m, 'awake', t);
+    bossMark('dark', 0.1, () => sfx('dark')); bossMark('gather', 9.6, () => sfx('gather'));
+    [5.2, 8, 10.6].forEach((s, i) => { bossMark('far' + i, s, () => sfx('far')); const q = t - s; if (q > 0 && q < 0.5) { shade += 0.45 * (1 - q / 0.5); } });   // 遠くの雷で、一瞬だけ姿が見える
+    if (t > 3 && t < 12.6 && Math.random() < (fireLow() ? 0.3 : 0.9) * clamp01(t / 9)) {   // 周りから集まる光の粒
+      const q = toScreen(m.root.localToWorld(new THREE.Vector3(0, 1.8, 0)), 2.6), a = Math.random() * 7;
+      if (q) magic.sparks.push({ x: q.x + Math.cos(a) * q.px, y: q.y + Math.sin(a) * q.px, vx: -Math.cos(a) * q.px, vy: -Math.sin(a) * q.px, life: 0.95, max: 0.95, size: 4 + Math.random() * 6, hue: 44, rot: 0 });
+    }
+  } else if (ph.id === 'fight') {
+    if (ph.boss === 'sontyou') { rise = 0.12 + Math.sin(now / 800) * 0.1; glow = 0.45; }
+    updateBossAttack(m, B, t);
+    const rest = !boss.atk, hurt = boss.hitAt && now - boss.hitAt < 700, waking = ph.boss === 'sontyou' && t < 2.1;
+    if (rest) bossPlay(m, waking ? 'awake' : hurt ? 'hit' : 'idle', waking ? t + 12.88 : 0);
+    white = boss.hitAt ? 0.5 * Math.pow(1 - clamp01((now - boss.hitAt) / 260), 2) : 0;
+  } else if (ph.id === 'down') {
+    bossPlay(m, 'down', t); white = 0.7 * smooth(1.6, 3.4, t); solid = 1 - smooth(2.4, 3.9, t); rise = 0.8 * smooth(2.2, 4, t); glow = 0.25 * (1 - smooth(2, 3.6, t)); m.root.visible = t < 4;
+    bossMark('down', 0.05, () => { sfx('down'); presBurst(bossChest(), fireLow() ? 50 : 160); showBossBanner(`${B.name}を倒した！`, ph.boss === 'momo' ? 'しかし、まだ気配が……' : '', B.color, 3600); });
+    bossMark('fade', 2.6, () => presBurst(bossChest(), fireLow() ? 50 : 160));
+  }
+  placeBoss(m, rise * m.root.scale.x);
+  bossLook(m, shade, white, solid, ph.id === 'down' ? '#fff0c0' : '#ffb080');
+  m.glow.material.opacity = glow * (0.85 + 0.15 * Math.sin(now / 300)); m.floor.rotation.z = now / 2400;
+  m.mixer.update(dt);
+}
+
+// ----- 攻撃 -----
+function clearBossAttack() { const A = boss.atk; if (!A) return; for (const o of Object.values(A.o)) { scene.remove(o); o.traverse(q => { if (q.material) q.material.dispose(); }); } boss.atk = null; }
+// 場面の秒数から、今は何番目の攻撃の途中かを求める（どの端末でも同じになる）
+function updateBossAttack(m, B, t) {
+  const k = Math.floor((t - B.first) / B.every), a = t - B.first - k * B.every;
+  if (!boss.atk && k >= 0 && k !== boss.done && a < 1) {
+    const type = B.attacks[k % B.attacks.length];
+    boss.atk = { k, type, o: {}, state: '', snd: {}, S: BOSS_SCENE.attacks[type] }; bossPlay(m, type, a);
+  }
+  const A = boss.atk; if (!A) return;
+  A.a = A.k === k ? a : 99;
+  const end = runBossAttack(m, A, A.a);
+  if (end) { boss.done = A.k; clearBossAttack(); bossPlay(m, 'idle', 0, 0.3); }
+}
+function atkObj(A, key, make) { if (!A.o[key]) { const o = make(); if (!o) return null; A.o[key] = o; scene.add(o); } return A.o[key]; }
+function atkSound(A, name, at) { if (!A.snd[name] && A.a >= at) { A.snd[name] = 1; if (A.a < at + 0.5) sfx(name); } }
+// 防げたか・当たったかを決める。盾が出ていれば防御、猶予を過ぎたら命中
+function judgeGuard(A, impact) {
+  if (A.state || A.a < impact - 0.06) return;
+  const g = myGuard(), now = performance.now();
+  if (g) {
+    A.state = 'block'; g.hitAt = now; fire.blocks++; sfx('block'); burstSparks(g.x, g.y, false);
+    floatText(g.x, Math.max(120, g.y - g.size * 2.2), '防いだ！', '#9ff3ff', 1.3);
+  } else if (A.a > impact + BOSS_SCENE.guardAfter) {
+    A.state = 'hurt'; fire.flashColor = A.type === 'slashH' || A.type === 'slashV' ? '#ff5a4a' : '#ffe9a0'; fire.flashAt = now; sfx('hurt');
+    const p = aimPoint(null); floatText(p.x, p.y, 'くらった！', '#ffd0c0', 1.1);
+  }
+  A.judged = A.state ? A.a : 0;
+}
+// 攻撃を1コマ進める。終わったら true
+function runBossAttack(m, A, a) {
+  const S = A.S, impact = S.release + S.fly, now = performance.now(), hands = bossHands(m), guard = myGuard(), aim = aimPoint(guard), big = m.root.scale.x;
+  judgeGuard(A, impact);
+  if (A.type === 'slashH' || A.type === 'slashV') {
+    atkSound(A, A.type, S.release - 0.06);
+    if (a < S.release) { A.from = A.type === 'slashH' ? hands.mid : hands.R; return false; }
+    const p = (a - S.release) / S.fly, gone = A.judged ? (a - A.judged) / 0.3 : 0;
+    if (gone >= 1 || p > 1.6) return true;
+    const from = A.from || bossChest(), to = aim.pos, wide = A.type === 'slashH';
+    // 横なぎ：大きな1枚と残像2枚。縦の三連斬：少しずつ遅れて並ぶ3枚
+    for (let i = 0; i < 3; i++) {
+      const o = atkObj(A, 's' + i, () => wide ? slashMesh('#ff3a12', '#fff2c8') : slashMesh('#a020ff', '#ffe6ff'));
+      const q = Math.max(0, p - i * (wide ? 0.06 : 0.09)), e = Math.pow(q, 1.45), s = 1.25 * big * (1 - Math.min(1, e)) + aim.size * 0.85 * Math.min(1.2, e);
+      o.position.copy(from).lerp(to, Math.min(A.state === 'block' ? 1 : 1.1, e)); o.quaternion.copy(camera.quaternion);
+      if (wide) { o.rotateZ(0.2 - p * 0.25); o.scale.set(s * 1.35, s * 0.8, s); } else { o.translateX((i - 1) * s * 0.42); o.rotateZ(1.32 + (i - 1) * 0.13); o.scale.set(s * 1.1, s * 0.75, s); }
+      o.scale.multiplyScalar(Math.min(1, 0.3 + q * 5) * (1 + gone * 0.5));
+      o.material.uniforms.uT.value = a + i; o.material.uniforms.uA.value = (wide && i ? 0.36 - i * 0.12 : 1) * (1 - gone) * Math.min(1, q * 12); o.visible = q > 0 && (!wide || !i || !fireLow());
+    }
+    const g = atkObj(A, 'glow', () => bossGlow(wide ? '#ff5a2a' : '#b43cff', 1)); g.position.copy(from).lerp(to, Math.min(1, Math.pow(p, 1.45))); g.scale.setScalar((2.2 * big) * (1 - Math.min(1, p)) + aim.size * 1.6 * Math.min(1, p)); g.material.opacity = 0.5 * (1 - gone);
+    return false;
+  }
+  if (A.type === 'beam') {
+    atkSound(A, 'charge', 0.25); atkSound(A, 'beam', S.release);
+    const at = hands.mid.clone().addScaledVector(camera.position.clone().sub(hands.mid).normalize(), 0.45 * big), k = clamp01((a - 0.25) / (S.release - 0.25)), out = a - S.release - S.hold, fade = 1 - clamp01(out / 0.25);
+    if (out > 0.3) return true;
+    const c = atkObj(A, 'charge', () => bossFx('charge')); if (c) { c.position.copy(at); c.scale.setScalar(big * (0.15 + 0.75 * k) * (1 + Math.sin(now / 35) * 0.05) * fade + 0.001); c.rotation.set(now / 400, now / 260, 0); fxOpacity(c, 0.9); }
+    const g = atkObj(A, 'glow', () => bossGlow('#ffcf50', 1)); g.position.copy(at); g.scale.setScalar(big * (0.5 + 2.2 * k) * fade + 0.001); g.material.opacity = 0.85 * k;
+    if (a < S.release) return false;
+    // 光線：手から盾（なければ画面の下の端）まで、太い芯と外側の光を重ねて伸ばす
+    const end = guard ? aim.pos : vis.mirror ? aim.pos : screenDir(window.innerWidth / 2, window.innerHeight * 0.93).multiplyScalar(0.9).add(camera.position);
+    const reach = clamp01((a - S.release) / S.fly), tip = at.clone().lerp(end, reach), len = at.distanceTo(tip), w = big * 1.5 * fade * (1 + Math.sin(now / 28) * 0.08);
+    const b = atkObj(A, 'b0', () => bossFx('beam')), b1 = atkObj(A, 'b1', beamMesh);
+    if (b) { b.position.copy(at).lerp(tip, 0.35); b.lookAt(tip); b.rotateZ(now / 110); b.scale.set(w * 0.55, w * 0.55, len * 0.7 / 1.005); fxOpacity(b, 0.9 * fade); }   // 芯（もらったモデル）は、手元側の7割だけ
+    b1.position.copy(at).lerp(tip, 0.5); b1.lookAt(tip); b1.scale.set(w * 0.85, w * 0.85, len); b1.material.uniforms.uT.value = a; b1.material.uniforms.uA.value = 0.95 * fade;
+    const e = atkObj(A, 'tip', () => bossGlow('#fff0b0', 1)); e.position.copy(tip); e.scale.setScalar((guard || vis.mirror ? 0.9 : 0.5) * aim.size * (1 + Math.sin(now / 30) * 0.12)); e.material.opacity = 0.9 * fade;
+    if (guard && Math.random() < 0.6) { const an = Math.random() * 7, v = 300 + Math.random() * 400; magic.sparks.push({ x: guard.x, y: guard.y, vx: Math.cos(an) * v, vy: Math.sin(an) * v, life: 0.5, max: 0.5, size: 5 + Math.random() * 6, hue: 46, rot: 0 }); }
+    if (a < S.release + S.hold) fire.shakeAt = Math.max(fire.shakeAt || 0, now - 260);
+    return false;
+  }
+  if (A.type === 'thunder') {
+    atkSound(A, 'spark', 0.5); atkSound(A, 'thunder', S.release);
+    const c = atkObj(A, 'arc', () => bossFx('arc')), k = clamp01((a - 0.45) / 0.8), q = a - S.release;
+    if (c) { c.visible = q < 0 && Math.floor(now / 70) % 3 > 0; c.position.copy(hands.R); c.quaternion.copy(camera.quaternion); c.rotateZ(now / 90 % 6.28); c.scale.setScalar(big * (0.3 + 0.7 * k)); }
+    const g = atkObj(A, 'glow', () => bossGlow('#7fa8ff', 1)); g.position.copy(hands.R); g.scale.setScalar(big * (0.4 + 1.9 * k) * (q > 0 ? Math.max(0.001, 1 - q * 4) : 1)); g.material.opacity = 0.9;
+    if (q < 0) return false;
+    if (q > S.hold) return true;
+    // 落ちる場所：自分（代表者）のすぐ前に1本、ボスの左右に2本
+    const f = Math.pow(1 - q / S.hold, 0.7), dir = m.root.position.clone().sub(camera.position).setY(0).normalize();
+    if (!A.spots) { const foot = vis.mirror ? screenDir(aim.x, window.innerHeight * 0.97).multiplyScalar(3.2).add(camera.position) : camera.position.clone().addScaledVector(dir, 3.4).setY(-1.45), side = new THREE.Vector3(-dir.z, 0, dir.x); A.spots = [foot, m.root.position.clone().addScaledVector(side, 2.2 * big).addScaledVector(dir, 1), m.root.position.clone().addScaledVector(side, -2.2 * big).addScaledVector(dir, 1)]; A.boltSeed = [0, 2.1, 4.2]; }
+    A.spots.forEach((p, i) => { const b = atkObj(A, 'bolt' + i, () => bossFx('bolt')); if (!b) return; b.position.copy(p); b.rotation.y = A.boltSeed[i] + Math.floor(q * 14) * 1.7; b.scale.set(1.5 + i * 0.3, i ? 6.5 : vis.mirror ? 4 : 5, 1.5 + i * 0.3); b.visible = q >= i * 0.07; fxOpacity(b, f); });
+    const l = atkObj(A, 'hit', () => bossGlow('#bcd2ff', 1)); l.position.copy(A.spots[0]); l.scale.setScalar(4.5 * f + 0.001); l.material.opacity = f;
+    fire.shakeAt = Math.max(fire.shakeAt || 0, now - q * 500);
+    return false;
+  }
+  // 光の球：ゆっくり、ゆれながら飛んでくる
+  atkSound(A, 'orb', 0.35);
+  const k = clamp01((a - 0.2) / (S.release - 0.2)), p = (a - S.release) / S.fly, gone = A.judged ? (a - A.judged) / 0.35 : 0;
+  if (gone >= 1 || p > 1.3) return true;
+  const hold = hands.mid.clone().addScaledVector(camera.position.clone().sub(hands.mid).normalize(), 0.4 * big); if (a < S.release) A.from = hold;
+  const e = Math.max(0, p) * (0.75 + 0.25 * Math.max(0, p)), pos = (A.from || hold).clone().lerp(aim.pos, Math.min(1.08, e)), sway = Math.sin(Math.PI * Math.min(1, e));
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion); pos.addScaledVector(right, Math.sin(a * 2.6) * 0.8 * sway); pos.y += Math.sin(a * 3.7) * 0.35 * sway;
+  const s = (big * 1.5 * (1 - Math.min(1, e)) + aim.size * 0.95 * Math.min(1, e)) * (0.2 + 0.8 * k) * (1 + gone * 1.4);
+  const o = atkObj(A, 'orb', () => bossFx('orb')); if (o) { o.position.copy(pos); o.lookAt(aim.pos); o.rotateZ(now / 350); o.scale.setScalar(s); fxOpacity(o, 0.95 * (1 - gone)); }
+  const g = atkObj(A, 'glow', () => bossGlow('#ffc23c', 1)); g.position.copy(pos); g.scale.setScalar(s * 1.9 * (1 + Math.sin(now / 120) * 0.08)); g.material.opacity = 0.6 * (1 - gone);
+  const q = toScreen(pos, s * 0.4); if (q && Math.random() < (fireLow() ? 0.2 : 0.6)) magic.sparks.push({ x: q.x, y: q.y, vx: (Math.random() - 0.5) * q.px * 2, vy: (Math.random() - 0.5) * q.px * 2, life: 0.7, max: 0.7, size: 3 + Math.random() * 6, hue: 46, rot: 0 });
+  return false;
+}
+// 火球がボスに当たった（その端末で撃ったもの）。mine：自分（Surfaceでは代表者）が撃ったか
+function bossTakeBall(b, to) {
+  const q = toScreen(to, 1); bossHitFx(1);
+  if (q) burstSparks(q.x, q.y, b.gold, 0.4);
+  if (!b.mine || bossPhase().id !== 'fight') return;
+  boss.myHits++; fire.hits++; if (q) floatText(q.x + (Math.random() - 0.5) * q.px, q.y - q.px * 0.6, '命中！', b.gold ? '#ffe27a' : '#a9dcff', 0.85);
+  if (!PARAM_AUDIENCE) { boss.players.host = boss.players.host || { n: 0 }; bossDamage(1); }
+}
+// 確認用：?bot=1 で、自動で火球を撃つ。発表者の画面で ?bot=20 とすると、ほかに19人が参加しているように動く
+function bossBot(now) {
+  if (!PARAM_BOT || bossPhase().id !== 'fight' || now < boss.botAt) return;
+  boss.botAt = now + 1500 + Math.random() * 1200;
+  const W = window.innerWidth, H = window.innerHeight, p = vis.mirror ? aimPoint(null) : { x: W / 2, y: H * 0.8 };
+  castMagic(p.x + (Math.random() - 0.5) * W * 0.1, p.y, 70, Math.random() < 0.5 ? 'cw' : 'ccw');
+  if (!PARAM_AUDIENCE) for (let i = 1; i < PARAM_BOT; i++) { const id = 'bot' + i, P = boss.players[id]; takeHits(id, { b: boss.id, n: (P ? P.n : 0) + (Math.random() < 0.7 ? 1 : 0) }); }
+}
+
+// ----- 画面の表示（体力・名前・合図・盾の待ち時間）-----
+// 防御の合図（練習・ボス戦）：外の輪が縮み、届く少し前に黄色くなって「手を開いて防御！」と出る。left：攻撃が届くまでの秒数
+function drawGuardCue(ctx, left, label) {
+  if (left > 1.5 || left < -0.25 || renderer.xr.isPresenting) return;
+  const W = fx.width, H = fx.height, p = aimPoint(null), R = Math.min(W, H) * 0.16, soon = left < 0.8, a = Math.min(1, (1.5 - left) * 4), fs = Math.max(15, Math.min(26, W * 0.032)) * (soon ? 1.35 : 1.05);
+  ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = soon ? '#ffe14a' : '#ff8a7a'; ctx.lineWidth = soon ? 7 : 4;
+  ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.arc(p.x, p.y, R * (1 + clamp01(left / 1.5) * 1.6), 0, 7); ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.font = `bold ${fs}px sans-serif`; ctx.lineWidth = fs * 0.2; ctx.strokeStyle = 'rgba(10,6,24,0.85)'; ctx.fillStyle = soon ? '#fff3a0' : '#ffd5cd';
+  const s = soon ? '手を開いて防御！' : label; ctx.strokeText(s, p.x, p.y - R * 1.35); ctx.fillText(s, p.x, p.y - R * 1.35); ctx.restore();
+}
+function drawBossHud(ctx) {
+  const ph = bossPhase(), now = performance.now(), W = fx.width, H = fx.height, B = ph.boss && BOSS_SCENE.bosses[ph.boss], t = bossTime(), fs = Math.max(15, Math.min(26, W * 0.032));
+  if (now - boss.hudAt > 1000) { boss.hudAt = now; const r = ui.hud.getBoundingClientRect(); boss.hudY = W < 800 ? r.bottom + 12 : 18; }
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  const text = (s, x, y, size, color, alpha = 1) => { ctx.globalAlpha = alpha; ctx.font = `bold ${size}px sans-serif`; ctx.lineWidth = size * 0.2; ctx.strokeStyle = 'rgba(10,6,24,0.85)'; ctx.fillStyle = color; ctx.strokeText(s, x, y); ctx.fillText(s, x, y); };
+  if (ph.id === 'fight' || (ph.id === 'in' && t > 3.8 && ph.boss === 'momo')) {   // 体力
+    const w = Math.min(W * 0.8, 560), h = fs * 0.8, x = (W - w) / 2, y = boss.hudY + fs * 1.5, k = clamp01(boss.shownHp);
+    ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(10,6,24,0.75)'; ctx.fillRect(x - 4, y - 4, w + 8, h + 8); ctx.strokeStyle = B.color; ctx.lineWidth = 2; ctx.strokeRect(x - 4, y - 4, w + 8, h + 8);
+    const g = ctx.createLinearGradient(x, 0, x + w, 0); g.addColorStop(0, '#ff3b30'); g.addColorStop(1, '#ffb02e'); ctx.fillStyle = g; ctx.fillRect(x, y, w * k, h);
+    ctx.fillStyle = 'rgba(255,255,255,0.28)'; ctx.fillRect(x, y, w * k, h * 0.35);
+    text(B.name, W / 2, y - fs * 0.85, fs, '#fff');
+  }
+  if (ph.id === 'in' && ph.boss === 'sontyou') text('……まだ、終わっていない', W / 2, H * 0.3, fs * 1.25, '#f3e3b0', smooth(1, 2, t) * (1 - smooth(4.4, 5.2, t)));
+  if (ph.id === 'in' && ph.boss === 'momo') text('ボスが来る……！', W / 2, H * 0.3, fs * 1.4, '#ffd0c0', smooth(0.5, 1, t) * (1 - smooth(2.3, 2.7, t)));
+  const A = boss.atk;
+  if (A && !A.state && ph.id === 'fight') drawGuardCue(ctx, A.S.release + A.S.fly - A.a, `${A.S.name}が来る！`);
+  // 名前・開始・勝利の大きな文字
+  const b = boss.banner, q = b && (now - b.at) / b.ms;
+  if (b && q < 1) {
+    const big = Math.min(W * 0.15, H * 0.14, (W * 0.9) / b.text.length), a = Math.min(1, q * 9, (1 - q) * 5), y = H * (ph.id === 'win' ? 0.4 : 0.46), s = 1 + 0.5 * Math.pow(1 - Math.min(1, q * 9), 2);
+    ctx.globalAlpha = a * 0.6; const g = ctx.createLinearGradient(0, 0, W, 0); g.addColorStop(0, 'rgba(10,6,24,0)'); g.addColorStop(0.5, 'rgba(10,6,24,1)'); g.addColorStop(1, 'rgba(10,6,24,0)'); ctx.fillStyle = g; ctx.fillRect(0, y - big * 0.85, W, big * (b.sub ? 2.1 : 1.6));
+    ctx.save(); ctx.translate(W / 2, y); ctx.scale(s, s); ctx.shadowColor = b.color; ctx.shadowBlur = 18; text(b.text, 0, 0, big, '#fff', a); ctx.restore();
+    if (b.sub) text(b.sub, W / 2, y + big * 0.88, Math.min(fs * 1.1, W * 0.9 / b.sub.length), b.color, a);
+  }
+  ctx.restore();
+  // 目覚めの瞬間に広がる光の輪
+  const r = boss.burstAt ? (now - boss.burstAt) / 900 : 1;
+  if (r < 1 && boss.cur) { const c = toScreen(bossChest(), 1); if (c) { ctx.save(); ctx.globalAlpha = 1 - r; ctx.strokeStyle = '#fff1b8'; for (const [z, w] of [[1, 14], [0.7, 6]]) { ctx.lineWidth = w * (1 - r) + 1; ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(W, H) * z * (1 - Math.pow(1 - r, 3)), 0, 7); ctx.stroke(); } ctx.restore(); } }
+}
+
+// ===== 効果音：その場で計算して作る（音のファイルは使わない）。発表者の端末と、「音を出す」を押した参加者だけで鳴る =====
+const sfxBus = { gain: null, noise: null, last: {} };
+function sfxTone(type, f0, f1, dur, vol, delay = 0, attack = 0.01) {
+  const c = bgm.ctx, n = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, n); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), n + dur);
+  g.gain.setValueAtTime(0.0001, n); g.gain.exponentialRampToValueAtTime(vol, n + attack); g.gain.exponentialRampToValueAtTime(0.0001, n + dur);
+  o.connect(g); g.connect(sfxBus.gain); o.start(n); o.stop(n + dur + 0.02);
+}
+function sfxNoise(type, f0, f1, dur, vol, delay = 0, q = 1, attack = 0.01) {
+  const c = bgm.ctx, n = c.currentTime + delay, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+  if (!sfxBus.noise) { const b = sfxBus.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  s.buffer = sfxBus.noise; s.loop = true; f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, n); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), n + dur);
+  g.gain.setValueAtTime(0.0001, n); g.gain.exponentialRampToValueAtTime(vol, n + attack); g.gain.exponentialRampToValueAtTime(0.0001, n + dur);
+  s.connect(f); f.connect(g); g.connect(sfxBus.gain); s.start(n, Math.random()); s.stop(n + dur + 0.02);
+}
+const SFX = {
+  cast: () => { sfxNoise('bandpass', 350, 1900, 0.45, 1.6, 0, 0.8, 0.08); sfxTone('sawtooth', 130, 330, 0.32, 0.3); },                                          // 火球を放つ
+  hit: () => { sfxNoise('lowpass', 1600, 90, 0.45, 0.8); sfxTone('sine', 130, 42, 0.35, 0.7); },                                                               // 火球が当たる
+  shield: () => { sfxTone('sine', 480, 1150, 0.28, 0.3); sfxTone('triangle', 960, 2300, 0.32, 0.14, 0.03); },                                                   // 盾が出る
+  ready: () => { sfxTone('sine', 1320, 1320, 0.16, 0.2); sfxTone('sine', 1980, 1980, 0.2, 0.14, 0.07); },                                                       // 盾がまた使える
+  block: () => { [1240, 1870, 2630, 3470].forEach((f, i) => sfxTone('square', f, f * 0.98, 0.5 - i * 0.07, 0.11)); sfxNoise('highpass', 4200, 2000, 0.16, 0.5); },   // 防いだ
+  hurt: () => { sfxTone('sine', 95, 34, 0.5, 0.9); sfxNoise('lowpass', 700, 80, 0.4, 0.6); },                                                                  // くらった
+  slashH: () => { sfxNoise('bandpass', 4200, 500, 0.42, 1, 0, 1.6, 0.05); sfxTone('sawtooth', 900, 140, 0.3, 0.1); },                                           // 横なぎ
+  slashV: () => { [0, 0.09, 0.18].forEach((d, i) => sfxNoise('bandpass', 5600 - i * 900, 900, 0.22, 0.85, d, 2.4, 0.02)); sfxTone('sawtooth', 300, 70, 0.4, 0.16, 0.1); },   // 縦の三連斬
+  charge: () => { sfxTone('sawtooth', 90, 520, 1.1, 0.16, 0, 0.8); sfxTone('sine', 240, 1400, 1.1, 0.2, 0, 0.8); },                                              // 光線をためる
+  beam: () => { sfxTone('sawtooth', 118, 92, 1.2, 0.35); sfxTone('sawtooth', 121, 95, 1.2, 0.3); sfxNoise('bandpass', 1300, 700, 1.2, 0.8, 0, 0.8); sfxTone('sine', 1500, 600, 0.4, 0.2); },   // 光線
+  spark: () => { for (let i = 0; i < 7; i++) sfxNoise('highpass', 3500, 2500, 0.05, 0.3, i * 0.13 + Math.random() * 0.06); },                                    // 雷をためる
+  thunder: () => { sfxNoise('highpass', 2600, 800, 0.14, 1.2); sfxNoise('lowpass', 1400, 55, 1.9, 1.3, 0.04); sfxTone('sine', 80, 30, 1.2, 0.8, 0.03); },         // 雷
+  orb: () => { sfxTone('sine', 220, 440, 3.6, 0.22, 0, 0.6); sfxTone('sine', 223, 447, 3.6, 0.2, 0, 0.6); sfxTone('triangle', 660, 1320, 3.6, 0.07, 0.2, 1); },    // 光の球
+  land: () => { sfxTone('sine', 110, 26, 0.9, 1.1); sfxNoise('lowpass', 900, 60, 0.9, 1); },                                                                   // 着地
+  roar: () => { sfxTone('sawtooth', 120, 58, 1.2, 0.5, 0, 0.12); sfxTone('sawtooth', 87, 43, 1.25, 0.45, 0, 0.12); sfxNoise('bandpass', 700, 260, 1.2, 1, 0, 0.9, 0.12); },   // ほえる
+  dark: () => { sfxTone('sine', 62, 38, 3, 0.7, 0, 0.6); },                                                                                                  // 暗くなる
+  far: () => { sfxNoise('lowpass', 420, 60, 2, 2, 0.15, 1, 0.2); },                                                                                       // 遠くの雷
+  gather: () => { sfxTone('sine', 160, 980, 3.1, 0.22, 0, 2.6); sfxNoise('bandpass', 400, 3600, 3.1, 0.3, 0, 1.4, 2.8); },                                       // 光を集める
+  burst: () => { sfxTone('sine', 150, 28, 1.5, 1.2); sfxNoise('highpass', 5200, 1800, 1.6, 0.5); sfxNoise('lowpass', 2400, 70, 1.2, 0.9); },                     // 目覚め
+  down: () => { sfxTone('sawtooth', 320, 40, 1.5, 0.35); sfxNoise('lowpass', 1800, 50, 1.8, 1.1); sfxTone('sine', 90, 25, 1.6, 0.9, 0.1); },                      // 倒れる
+  win: () => { [[523, 0], [523, 0.16], [523, 0.32], [784, 0.48], [659, 0.86], [784, 1.04], [1047, 1.22]].forEach(([f, d], i) => { const l = i === 6 ? 1.6 : i === 3 ? 0.4 : 0.2; sfxTone('sawtooth', f, f, l, 0.3, d); sfxTone('square', f / 2, f / 2, l, 0.2, d); sfxTone('triangle', f * 1.5, f * 1.5, l, 0.2, d); }); },   // 勝利のファンファーレ
+};
+function sfx(name) {
+  const c = bgm.ctx, now = performance.now();
+  if (!bgm.on || !c || c.state !== 'running' || now - (sfxBus.last[name] || 0) < 70) return;   // 同じ音が重なりすぎないようにする
+  sfxBus.last[name] = now;
+  if (!sfxBus.gain) { sfxBus.gain = c.createGain(); sfxBus.gain.gain.value = BOSS_SCENE.sfxVolume; const L = c.createDynamicsCompressor(); sfxBus.gain.connect(L); L.connect(c.destination); }   // 重なっても音が割れないようにする
+  try { SFX[name](); } catch (e) { /* 音が出せなくても演出は続ける */ }
 }
 
 // ===== 防御：手を開いて前に出すと、手の前に盾が出る（手のひらが見えていても、手の甲が見えていてもよい）=====
@@ -1457,7 +1987,13 @@ function updateShield(lm, seen, own, side) {
   // 指が4本のびていれば開いた手。出るとき・消えるときは2回続けて確かめる（認識のゆれ対策）
   const open = sh.extended >= 4, shut = sh.extended <= 2;
   h.n = open ? Math.max(1, h.n + 1) : shut ? Math.min(-1, h.n - 1) : h.n;
-  if (h.n >= 2) { h.on = true; if (own || vis.mirror) fire.used = true; } else if (h.n <= -2) h.on = false;
+  // 盾は shieldSec の間だけ出て、そのあと shieldCoolSec たつまで出せない。待ち時間は、自分と、映っている代表者とで別に数える
+  // 開いたままでは次の盾は出ない（いったん手を閉じるか、下ろしてから、また開く）
+  const who = own ? 'own' : 'other';
+  if (h.n >= 2 && !h.on && !h.used && now >= (fire.cool[who] || 0)) {
+    h.on = h.used = true; h.onAt = now; fire.cool[who] = now + (MAGIC_SCENE.shieldSec + MAGIC_SCENE.shieldCoolSec) * 1000; fire.coolBell = false;
+    if (own || vis.mirror) { fire.used = true; sfx('shield'); }
+  } else if (h.n <= -2) { h.on = false; h.used = false; }
   Object.assign(h, { tx: x, ty: y, tsize: size, lm, own, lastSeen: now });
   // 手の甲か手のひらか：親指側と小指側の並びと、右手か左手かで決める。自分の手は、前に出せば甲が見える
   const ax = (lm[5].x - lm[0].x) * vr.w, ay = (lm[5].y - lm[0].y) * vr.h, bx = (lm[17].x - lm[0].x) * vr.w, by = (lm[17].y - lm[0].y) * vr.h;
@@ -1502,6 +2038,7 @@ function drawShields(ctx) {
   const vr = videoRect(), now = performance.now(); if (!vr) return;
   for (let i = fire.shields.length - 1; i >= 0; i--) {
     const h = fire.shields[i], gone = now - h.lastSeen > 500;
+    if (h.on && now - h.onAt > MAGIC_SCENE.shieldSec * 1000) h.on = false;
     h.k += ((h.on && !gone ? 1 : 0) - h.k) * 0.22;
     if (gone && h.k < 0.03) { fire.shields.splice(i, 1); continue; }
     h.x += (h.tx - h.x) * 0.5; h.y += (h.ty - h.y) * 0.5; h.size += (h.tsize - h.size) * 0.3;
@@ -1516,6 +2053,20 @@ function drawShields(ctx) {
     ctx.save(); ctx.globalAlpha = h.k; ctx.font = `bold ${fs}px sans-serif`; ctx.textAlign = 'center'; ctx.lineWidth = fs * 0.25; ctx.strokeStyle = 'rgba(5,25,60,0.8)'; ctx.fillStyle = '#d5f8ff';
     const ty = Math.min(fx.height - 90, h.y + R + fs * 1.1); ctx.strokeText('防御中', h.x, ty); ctx.fillText('防御中', h.x, ty); ctx.restore();
   }
+}
+// 盾の待ち時間。画面の左下に、満ちていく輪で示す（スマホでは自分の手、Surfaceでは代表者の手の分）
+function drawCooldown(ctx) {
+  const now = performance.now(), M = MAGIC_SCENE, until = fire.cool[vis.mirror ? 'other' : 'own'] || 0, left = (until - now) / 1000;
+  if (!until || left < -0.9) return;
+  if (left <= 0 && !fire.coolBell) { fire.coolBell = true; sfx('ready'); }
+  const R = Math.max(24, Math.min(40, fx.width * 0.06)), x = R * 2.3, y = fx.height - (PARAM_AUDIENCE ? 70 : 125) - R, up = left > M.shieldCoolSec, k = up ? (left - M.shieldCoolSec) / M.shieldSec : 1 - Math.max(0, left) / M.shieldCoolSec;
+  ctx.save(); ctx.globalAlpha = left < 0 ? 1 + left / 0.9 : 1; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(10,20,45,0.7)'; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill();
+  ctx.lineWidth = R * 0.2; ctx.strokeStyle = 'rgba(160,190,220,0.3)'; ctx.beginPath(); ctx.arc(x, y, R * 0.85, 0, 7); ctx.stroke();
+  ctx.strokeStyle = up || left <= 0 ? '#6fe9ff' : '#ffb454'; ctx.beginPath(); ctx.arc(x, y, R * 0.85, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); ctx.stroke();
+  ctx.font = `bold ${R * 0.62}px sans-serif`; ctx.fillStyle = '#fff'; ctx.fillText(up ? '盾' : left > 0 ? left.toFixed(1) : 'OK', x, y + 1);
+  ctx.font = `bold ${R * 0.42}px sans-serif`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,20,45,0.8)'; const s = up ? '防御中' : left > 0 ? '盾をためています' : 'また盾を出せます'; ctx.strokeText(s, x, y + R * 1.42); ctx.fillText(s, x, y + R * 1.42);
+  ctx.restore();
 }
 function drawTexts(ctx) {
   const now = performance.now();
@@ -1541,7 +2092,7 @@ function dropBall(b) { hatScene.remove(b.mesh); b.mesh.material.dispose(); }
 function clearFire() {
   fire.balls.forEach(dropBall); fire.balls = []; fire.flashAt = 0; if (fire.flash) fire.flash.visible = false;
   if (fire.shot) dropBall(fire.shot);
-  Object.assign(fire, { shot: null, shotAt: 0, used: false, hits: 0, blocks: 0, swing: 0, swingV: 0, texts: [], shields: [] });
+  Object.assign(fire, { shot: null, shotAt: 0, used: false, hits: 0, blocks: 0, swing: 0, swingV: 0, texts: [], shields: [], shakeAt: 0, cool: {} });
   magic.effects = []; magic.sparks = []; magic.mine = []; shakeScreen(0, 0);
 }
 // 魔法を使える手を選ぶ：魔法の帽子をかぶった人の手と、スマホを持つ人自身の手。ほかの人の手では何も出ない
@@ -1560,7 +2111,7 @@ function magicHands(hands, sides) {
       if (!ready || (owner ? owner !== who : !old)) return;
       if (old) Object.assign(old, { x: lm[0].x, y: lm[0].y, at: owner ? now : old.at }); else magic.mine.push({ x: lm[0].x, y: lm[0].y, at: now });
     }
-    mine.push(lm); updateShield(lm, seen, own, sides[i]);
+    lm.mine = own || vis.mirror; mine.push(lm); updateShield(lm, seen, own, sides[i]);
   });
   // 開いた手は盾、それ以外の手は指で円を描ける
   trackFingertips(mine.filter(lm => handShape(lm).extended < 4), now);
@@ -1606,9 +2157,9 @@ function rackSize() { return Math.min(window.innerWidth, window.innerHeight) * H
 // 毎回の描画：代表者の頭に帽子を乗せ、Surfaceでは並んだ帽子を動かす
 function updateHatStage() {
   const vr = videoRect(), now = performance.now();
-  if (vr) { const who = pickWearer(vr); for (const t of tracks) wearHat(t, t === who ? (pres.step === ST.MAGIC ? WIZARD_HAT.id : now < rack.flyUntil ? null : hatShow.id) : null); }
+  if (vr) { const who = pickWearer(vr); for (const t of tracks) wearHat(t, t === who ? (magicStep(pres.step) ? WIZARD_HAT.id : now < rack.flyUntil ? null : hatShow.id) : null); }
   for (const t of tracks) if (t.morph) updateMorph(t, now);
-  if (pres.step === ST.MAGIC) updateFire(now);
+  if (magicStep(pres.step)) updateFire(now);
   const A = HAT_SCENE.arc, W = window.innerWidth, H = window.innerHeight, size = rackSize();
   for (const it of rack.items) {
     const held = rack.held && rack.held.it === it, flying = hatShow.id === it.id && now < rack.flyUntil, a = A.angles[it.i] * DEG;
@@ -1887,7 +2438,7 @@ function trackFingertips(handsLm, now) {
     let best = null, bd = 160;
     for (const hd of magic.hands) { const d = Math.hypot(hd.x - x, hd.y - y); if (d < bd) { bd = d; best = hd; } }
     if (!best) { best = { trail: [], cooldownUntil: 0, progress: 0 }; magic.hands.push(best); }
-    best.x = x; best.y = y; best.lastSeen = now;
+    best.x = x; best.y = y; best.lastSeen = now; best.mine = lm.mine !== false;
     best.trail.push({ x, y, t: now });
     while (best.trail.length && now - best.trail[0].t > 1600) best.trail.shift();
     detectCircle(best, now);
@@ -1918,13 +2469,13 @@ function detectCircle(hd, now) {
   hd.progress = Math.min(1, Math.abs(sum) / (2 * Math.PI * MAGIC_TURNS));
   hd.cx = cx; hd.cy = cy; hd.r = meanR;
   if (hd.progress >= 1) {
-    castMagic(cx, cy, meanR, sum > 0 ? 'cw' : 'ccw');   // 画面は下向きがyのプラスなので、sum>0が時計回り
-    hd.trail = []; hd.progress = 0; hd.cooldownUntil = now + 1500;
+    castMagic(cx, cy, meanR, sum > 0 ? 'cw' : 'ccw', hd.mine);   // 画面は下向きがyのプラスなので、sum>0が時計回り
+    hd.trail = []; hd.progress = 0; hd.cooldownUntil = now + (magicStep(pres.step) ? 0 : 1500);   // 魔法の練習・ボス戦では、待ち時間なしで続けて撃てる
   }
 }
 
-function burstSparks(x, y, gold) {
-  for (let i = 0; i < (fireLow() ? MAGIC_SCENE.sparksLow : MAGIC_SCENE.sparks); i++) {
+function burstSparks(x, y, gold, part = 1) {   // part：粒の数の割合
+  for (let i = 0; i < (fireLow() ? MAGIC_SCENE.sparksLow : MAGIC_SCENE.sparks) * part; i++) {
     const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 420;
     magic.sparks.push({
       x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 100, life: 1 + Math.random() * 0.8, max: 1.8,
@@ -1932,12 +2483,12 @@ function burstSparks(x, y, gold) {
     });
   }
 }
-function castMagic(x, y, r, dir) {
+function castMagic(x, y, r, dir, mine = true) {
   const now = performance.now();
   const gold = (dir === 'cw') !== vis.mirror;   // 鏡（Surface）では回る向きが逆に映るので、参加者のスマホと同じ色になるようにそろえる
   magic.effects.push({ x, y, r: Math.max(r, 50), gold, start: now });
   burstSparks(x, y, gold);
-  if (pres.step === ST.MAGIC && state.mode === 'present') { castFireball(x, y, r, gold); return; }
+  if (magicStep(pres.step) && state.mode === 'present') { castFireball(x, y, r, gold, mine); return; }
   bounceAll();
   if (!gold) anim.rainbowUntil = performance.now() + 3000;
   showMsg(gold ? '✨ 星の魔法（時計回り）' : '🔮 光の魔法（反時計回り）', 1500);
@@ -2051,7 +2602,7 @@ function drawPeopleFx() {
   const vr = videoRect();
   if (!vr) return;
   if (pres.step === ST.HAT && state.mode === 'present') { drawHatStage(fxCtx); drawMagic(fxCtx); return; }
-  if (pres.step === ST.MAGIC && state.mode === 'present') { drawShields(fxCtx); drawMagic(fxCtx); drawTexts(fxCtx); return; }
+  if (magicStep(pres.step) && state.mode === 'present') { drawShields(fxCtx); drawMagic(fxCtx); if (boss.on) drawBossHud(fxCtx); else if (fire.shot) drawGuardCue(fxCtx, (fire.shot.start - performance.now()) / 1000 + MAGIC_SCENE.shot.flySec, '反撃が来る！'); drawTexts(fxCtx); drawCooldown(fxCtx); return; }
   // 人の部分だけカメラ映像を上に描き直す → 3Dの立方体が人の後ろに隠れて見える
   if (vis.occlusion && vis.hasMask) {
     fxCtx.save();
@@ -2312,16 +2863,19 @@ const PRES_STEPS = [
   { name: 'ARとは②（VRが消えてARだけ残る）' },
   { name: '帽子（代表者が選んでかぶる）' },
   { name: '魔法の帽子（火球で的を狙う・手のひらで防御の練習）' },
+  { name: 'ボス戦（鬼の桃 → 村長）' },
   { name: 'キャンパス模型（津島キャンパス 1/1000）' },
   { name: 'オブジェクトが周りに出現' },
   { name: 'フィナーレ' }
 ];
 // 段階の番号（段階を足すときはここと PRES_STEPS をそろえて直す）
-const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, HAT: 4, MAGIC: 5, CAMPUS: 6, OBJECTS: 7, FINALE: 8 };
+const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, HAT: 4, MAGIC: 5, BOSS: 6, CAMPUS: 7, OBJECTS: 8, FINALE: 9 };
 // 人や手を認識する段階（手のひらにAR・VRを出す段階は palmModeFor で別に決める）
 // 代表者の頭に帽子を乗せる段階（帽子・魔法の帽子）
-function hatStep(s) { return s === ST.HAT || s === ST.MAGIC; }
-function peopleStep(s) { return s === ST.HAT || s === ST.MAGIC || s === ST.FINALE; }
+function hatStep(s) { return s === ST.HAT || magicStep(s); }
+// 火球と盾を使う段階（練習・ボス戦）
+function magicStep(s) { return s === ST.MAGIC || s === ST.BOSS; }
+function peopleStep(s) { return hatStep(s) || s === ST.FINALE; }
 // その段階で手のひらに出すもの：'arvr'＝左の手にAR・右の手にVR、'ar'＝ARだけ、null＝水晶（人物モード）
 function palmModeFor(s) { return s === ST.ARVR ? 'arvr' : s === ST.ARONLY ? 'ar' : null; }
 const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
@@ -2650,7 +3204,7 @@ function measureFps(now) {
 
 // ===== BGM（発表者の端末だけで自動で鳴らす。参加者はボタンを押した人だけ）=====
 // 曲は ①この端末で選んで保存した曲（ブラウザの中だけに保存） ②TITLE_SCENE.bgm.file の順に探す。なければ音なしで進む
-const bgm = { ctx: null, gain: null, buf: null, src: null, name: '', loading: null, on: !PARAM_AUDIENCE };
+const bgm = { ctx: null, songs: {}, src: null, out: null, song: '', loading: null, on: !PARAM_AUDIENCE };
 function bgmStore(mode, fn) {
   return new Promise((res, rej) => {
     const open = indexedDB.open('dokadai-bgm', 1);
@@ -2665,37 +3219,57 @@ function bgmStore(mode, fn) {
 // ボタンを押した直後に呼ぶ（ブラウザは、画面を押すまで音を鳴らせないため）
 function unlockBgm() {
   try {
-    if (!bgm.ctx) { bgm.ctx = new (window.AudioContext || window.webkitAudioContext)(); bgm.gain = bgm.ctx.createGain(); bgm.gain.connect(bgm.ctx.destination); }
+    if (!bgm.ctx) { bgm.ctx = new (window.AudioContext || window.webkitAudioContext)(); }
     if (bgm.ctx.state !== 'running') bgm.ctx.resume().catch(() => {});
   } catch (e) { /* 音が使えない環境では、音なしで進む */ }
 }
+// 曲を1つ読み込む（key：title・momo・sontyou）
+async function loadSong(key, file) {
+  const S = bgm.songs[key] = bgm.songs[key] || { buf: null, name: '' };
+  let data = null, name = '';
+  if (!PARAM_AUDIENCE) { try { const f = await bgmStore('readonly', s => s.get(key)); if (f) { data = await f.data.arrayBuffer(); name = f.name; } } catch (e) { /* 保存が使えない環境 */ } }
+  if (!data && file) { try { const r = await fetch(encodeURI(file)); if (r.ok) { data = await r.arrayBuffer(); name = file.split('/').pop(); } } catch (e) { /* 読めなければ音なし */ } }
+  try { if (data && bgm.ctx && !S.buf) { S.buf = await bgm.ctx.decodeAudioData(data); S.name = name; } } catch (e) { S.name = ''; }
+  renderStandby();
+}
 function loadBgm() {
   if (!bgm.loading) bgm.loading = (async () => {
-    let data = null;
-    if (!PARAM_AUDIENCE) { try { const f = await bgmStore('readonly', s => s.get('title')); if (f) { data = await f.data.arrayBuffer(); bgm.name = f.name; } } catch (e) { /* 保存が使えない環境 */ } }
-    if (!data && TITLE_SCENE.bgm.file) { try { const r = await fetch(TITLE_SCENE.bgm.file); if (r.ok) { data = await r.arrayBuffer(); bgm.name = TITLE_SCENE.bgm.file; } } catch (e) { /* 読めなければ音なし */ } }
-    try { if (data && bgm.ctx) bgm.buf = await bgm.ctx.decodeAudioData(data); } catch (e) { bgm.name = ''; }
-    renderStandby();
-    if (bgm.buf && ts.active) playBgm(titleTime());   // 読み込みが演出の開始に間に合わなかったときは、途中から鳴らす
+    await loadSong('title', TITLE_SCENE.bgm.file);
+    if (bgm.songs.title.buf && ts.active) playBgm(titleTime());   // 読み込みが演出の開始に間に合わなかったときは、途中から鳴らす
+    for (const id in BOSS_SCENE.bgm) { await loadSong(id, PARAM_AUDIENCE ? '' : BOSS_SCENE.bgm[id].file); resumeBossSong(id); }
   })();
   return bgm.loading;
 }
+// ボス戦の途中で曲が用意できたとき・音を出すにしたとき：今の場面に合わせて途中から鳴らす
+function resumeBossSong(id) {
+  if (!boss.on) return; const ph = bossPhase();
+  if (ph.boss === (id || ph.boss) && (ph.id === 'in' || ph.id === 'fight')) playSong(ph.boss, bossTime() + (ph.id === 'fight' ? bossIntroSec(ph.boss) : 0));
+}
+// ボスの曲を、頭から t 秒の場所から鳴らす。終わりまで来たら、盛り上がるところへ戻って続ける
+function playSong(id, t) {
+  const S = bgm.songs[id], B = BOSS_SCENE.bgm[id]; stopBgm(0.3);
+  if (!bgm.on || !S || !S.buf || !bgm.ctx) return;
+  const c = bgm.ctx, n = c.currentTime, D = S.buf.duration, src = c.createBufferSource(), out = c.createGain();
+  src.buffer = S.buf; src.loop = true; src.loopStart = B.loop; src.loopEnd = D; src.connect(out); out.connect(c.destination);
+  out.gain.setValueAtTime(0, n); out.gain.linearRampToValueAtTime(B.volume, n + 0.06);
+  src.start(n, t < D ? t : B.loop + (t - D) % (D - B.loop)); bgm.src = src; bgm.out = out; bgm.song = id;
+}
 function playBgm(t) {
-  const B = TITLE_SCENE.bgm;
+  const B = TITLE_SCENE.bgm, S = bgm.songs.title;
   stopBgm(0);
-  if (!bgm.on || !bgm.buf || t >= B.fadeTo || DEBUG_TITLE != null) return;
+  if (!bgm.on || !S || !S.buf || t >= B.fadeTo || DEBUG_TITLE != null) return;
   const at = B.startAt + t;
-  if (at >= bgm.buf.duration) return;
-  const c = bgm.ctx, n = c.currentTime, src = c.createBufferSource(), g = bgm.gain.gain;
-  src.buffer = bgm.buf; src.connect(bgm.gain);
-  g.cancelScheduledValues(n); g.setValueAtTime(0, n); g.linearRampToValueAtTime(B.volume, n + 0.3);
+  if (at >= S.buf.duration) return;
+  const c = bgm.ctx, n = c.currentTime, src = c.createBufferSource(), out = c.createGain(), g = out.gain;
+  src.buffer = S.buf; src.connect(out); out.connect(c.destination);
+  g.setValueAtTime(0, n); g.linearRampToValueAtTime(B.volume, n + 0.3);
   g.setValueAtTime(B.volume, n + Math.max(0.3, B.fadeFrom - t)); g.linearRampToValueAtTime(0, n + Math.max(0.6, B.fadeTo - t));
   src.start(n, at); src.stop(n + Math.max(0.7, B.fadeTo - t + 0.1));
-  bgm.src = src;
+  bgm.src = src; bgm.out = out; bgm.song = 'title';
 }
 function stopBgm(fade = 0.6) {
   if (!bgm.src) return;
-  const n = bgm.ctx.currentTime, g = bgm.gain.gain, v = g.value;
+  const n = bgm.ctx.currentTime, g = bgm.out.gain, v = g.value;
   g.cancelScheduledValues(n); g.setValueAtTime(v, n); g.linearRampToValueAtTime(0, n + fade);
   try { bgm.src.stop(n + fade + 0.02); } catch (e) { /* もう終わっている */ }
   bgm.src = null;
@@ -2704,19 +3278,20 @@ $('bgmFile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; if (!f) return;
   unlockBgm();
   try {
-    bgm.buf = await bgm.ctx.decodeAudioData(await f.arrayBuffer()); bgm.name = f.name;
-    await bgmStore('readwrite', s => s.put({ name: f.name, data: f }, 'title')).catch(() => {});
+    const key = bgm.pick || 'title';
+    bgm.songs[key] = { buf: await bgm.ctx.decodeAudioData(await f.arrayBuffer()), name: f.name };
+    await bgmStore('readwrite', s => s.put({ name: f.name, data: f }, key)).catch(() => {});
   } catch (err) { showMsg('この曲は読み込めませんでした。別のファイルを選んでください', 5000); }
   e.target.value = ''; renderStandby();
 });
-$('btnBgmPick').addEventListener('click', () => $('bgmFile').click());
+[['btnBgmPick', 'title'], ['btnBgmMomo', 'momo'], ['btnBgmSontyou', 'sontyou']].forEach(([b, key]) => $(b).addEventListener('click', () => { bgm.pick = key; $('bgmFile').click(); }));
 $('btnBgmTest').addEventListener('click', () => { if (bgm.src) stopBgm(); else playBgm(0); });
 // 参加者用：音を出す・止める
 $('btnSound').addEventListener('click', async () => {
   unlockBgm(); bgm.on = !bgm.on;
   $('btnSound').textContent = bgm.on ? '🔊 音を止める' : '🔇 音を出す';
   if (!bgm.on) { stopBgm(); return; }
-  if (!bgm.loading) loadBgm(); else if (ts.active) playBgm(titleTime());
+  if (!bgm.loading) loadBgm(); else if (ts.active) playBgm(titleTime()); else resumeBossSong();
 });
 
 // ===== 待機画面（正面に合わせるボタン）=====
@@ -2728,8 +3303,8 @@ function renderStandby() {
   $('faceText').textContent = pres.faceBtn ? '✅ 正面に合わせました。このままお待ちください' : 'スマホを前のモニターに向けて、「正面に合わせる」を押してください';
   $('btnFace').textContent = pres.faceBtn ? 'もう一度合わせる' : '正面に合わせる';
   $('bgmRow').style.display = PARAM_AUDIENCE ? 'none' : 'block';
-  $('bgmName').textContent = bgm.buf ? `BGM：${bgm.name}` : 'BGM：なし（音なしで進みます）';
-  $('btnBgmTest').style.display = bgm.buf ? 'inline-block' : 'none';
+  $('bgmName').textContent = ['title', 'momo', 'sontyou'].map((k, i) => `${['タイトル', '鬼の桃', '村長'][i]}の曲：${bgm.songs[k] && bgm.songs[k].buf ? bgm.songs[k].name : 'なし（音なしで進みます）'}`).join('\n');
+  $('btnBgmTest').style.display = bgm.songs.title && bgm.songs.title.buf ? 'inline-block' : 'none';
 }
 
 function buildPresentation() {
@@ -2912,7 +3487,7 @@ function goStep(i, elapsed = 0) {
     startTitleScene(elapsed); playBgm(elapsed);
     ui.msg.style.display = 'none';   // 前の段階のお知らせがタイトルに重ならないように消す
   } else if (s !== ST.TITLE && prev === ST.TITLE) { stopTitleScene(); stopBgm(); }
-  ui.cam.style.opacity = s === ST.TITLE ? TITLE_SCENE.cameraDim : 1;   // 宇宙を目立たせるため、カメラの映像を少し暗くする
+  if (s !== ST.BOSS || prev !== ST.BOSS) ui.cam.style.opacity = s === ST.TITLE ? TITLE_SCENE.cameraDim : 1;   // 宇宙を目立たせるため、カメラの映像を少し暗くする
   renderStandby();
   setVisible(pres.title, s === ST.OBJECTS || s === ST.FINALE);   // ほかのものが主役の段階ではタイトルを隠す
   setVisible(pres.mascot, s === ST.FINALE);
@@ -2931,6 +3506,11 @@ function goStep(i, elapsed = 0) {
   vis.palmMode = newPalmMode;
   if (newPalmMode) { clearHats(); magic.hands = []; vis.persons = []; vis.hasMask = false; }   // 手だけを認識する段階では、前に認識した人の形を残さない
   if (s !== prev && (hatStep(s) || hatStep(prev))) changeHatStage(s, prev);
+  if (prev === ST.BOSS && s !== ST.BOSS) stopBoss();
+  if (s === ST.MAGIC || s === ST.HAT) preloadBosses();   // ボスを裏で読み込んでおく
+  if (s === ST.BOSS && prev !== ST.BOSS) { boss.synced = false; startBoss(); }
+  $('btnBossSkip').style.display = s === ST.BOSS && !PARAM_AUDIENCE ? 'block' : 'none';
+  if (PARAM_AUDIENCE) $('btnSound').style.display = magicStep(s) || bgm.titleHere ? 'block' : 'none';
   if (s === ST.STANDBY) hatShow.id = null;
   if (s === ST.ARVR && !PARAM_AUDIENCE && DEBUG_TITLE == null) HAT_MODELS.forEach(d => getHat(d.id));   // 発表者は、帽子を前もって読み込んでおく
   if (peopleStep(s) || newPalmMode) {   // 参加者のスマホでも人物モード（手の認識）を動かす
@@ -2952,7 +3532,7 @@ function goStep(i, elapsed = 0) {
 function updatePresentation() {
   const now = performance.now() / 1000;
   const dt = Math.min(0.05, now - (pres.lastT || now)); pres.lastT = now;
-  updateTarget(dt);
+  updateTarget(dt); updateBoss(dt);
   // 最初に向きが取れたら、そのときの方向を正面にする
   if (renderer.xr.isPresenting) {
     // ゴーグル：表示を始めて少ししたら、そのとき向いている方向を正面にする
@@ -3370,7 +3950,7 @@ async function startPresent() {
   }
   goStep(0);
   if (!PARAM_AUDIENCE) loadBgm();
-  else if (TITLE_SCENE.bgm.file) fetch(TITLE_SCENE.bgm.file, { method: 'HEAD' }).then(r => { if (r.ok) $('btnSound').style.display = 'block'; }).catch(() => {});   // 曲が置いてあるときだけ、音のボタンを出す
+  else if (TITLE_SCENE.bgm.file) fetch(TITLE_SCENE.bgm.file, { method: 'HEAD' }).then(r => { if (r.ok) { bgm.titleHere = true; $('btnSound').style.display = 'block'; } }).catch(() => {});   // 曲が置いてあるときだけ、音のボタンを出す
   checkXR();   // ゴーグル（Questなど）で開いたときだけ「ゴーグルで見る」ボタンを出す
   if (PARAM_AUDIENCE) {
     if (PARAM_ROOM) {
@@ -3391,6 +3971,7 @@ window.addEventListener('keydown', (e) => {
   else if (['ArrowLeft', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); goStep(pres.step - 1); }
   else if (e.key === 'r' || e.key === 'R') recenter();
   else if (e.key === 'q' || e.key === 'Q') showQR();
+  else if (e.key === 'b' || e.key === 'B') skipBoss();
   else if ((e.key === 'h' || e.key === 'H') && pres.step === ST.HAT) hatAgain();
 });
 
@@ -3438,6 +4019,7 @@ async function syncHost() {
         conn.send(stepMessage());   // 今の段階をすぐ伝える
         setSyncStatus(`同期：接続 ${sync.conns.length}人`);
       });
+      conn.on('data', (d) => { if (d && d.type === 'hits') takeHits(d.id, d); });   // ボス戦：参加者の命中の数
       const drop = () => { sync.conns = sync.conns.filter(c => c !== conn); setSyncStatus(`同期：接続 ${sync.conns.length}人`); };
       conn.on('close', drop); conn.on('error', drop);
     });
@@ -3456,7 +4038,7 @@ async function syncHost() {
 }
 
 // 段階の合図。ts：送った時刻、stepAt：その段階が始まった時刻（古い版の端末は stepAt を読まないので、そのまま動く）
-function stepMessage() { return { type: 'step', step: pres.step, ts: sync.sentTs = Math.max(Date.now(), sync.sentTs + 1), stepAt: pres.stepAt, hat: hatShow.id }; }   // hat：代表者の帽子（古い版の端末は読まない）
+function stepMessage() { return { type: 'step', step: pres.step, ts: sync.sentTs = Math.max(Date.now(), sync.sentTs + 1), stepAt: pres.stepAt, hat: pres.step === ST.BOSS ? bossCode() : hatShow.id }; }   // hat：代表者の帽子。ボス戦では、場面の番号・たった時間・体力
 function syncDirect(msg) { for (const c of sync.conns) { try { if (c.open) c.send(msg); } catch (e) { /* 無視 */ } } }
 function syncBroadcast() {
   const msg = stepMessage();
@@ -3518,13 +4100,15 @@ function applySyncMessage(msg, via, live = true) {
   if (via === '直接') sync.direct = true; else sync.relaySeen = true;
   sync.connected = true; sync.via = via;
   const elapsed = elapsedOf(msg, live);
-  if (msg.hat !== undefined) setShownHat(msg.hat);
+  const isBoss = msg.step === ST.BOSS;
+  if (msg.hat !== undefined && !isBoss) setShownHat(msg.hat);
   if (msg.step !== pres.step) goStep(msg.step, elapsed);
   else {
     // つなぎ直したときなど：タイトルの場面が1秒以上ずれていれば合わせ直す
     if (!again && Number.isFinite(msg.stepAt) && msg.step === ST.TITLE && ts.active && Math.abs(titleTime() - elapsed) > 1) startTitleScene(elapsed);
     updateHud();
   }
+  if (isBoss && !again) { const late = (Date.now() - msg.ts) / 1000; applyBossCode(msg.hat, msg.stepAt, late > 0 && (late <= 2 || !live) ? late : 0); }
 }
 
 // 参加者：中継を待ち受ける。つながるとすぐ今の段階が届き、そのあとは変わるたびに届く（切れても自動でつなぎ直す）
