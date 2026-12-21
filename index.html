@@ -123,7 +123,7 @@
 <div id="list" class="panel"></div>
 <div id="presBar"><button class="btn sub" id="btnPrev">◀ 戻る</button><button class="btn" id="btnNext">次へ ▶</button><button class="btn sub" id="btnCenter">正面に戻す</button><button class="btn sub" id="btnQR">QR</button></div>
 <div id="standby" class="panel"><div id="faceText"></div><button class="btn" id="btnFace"></button>
-  <div id="bgmRow"><span id="bgmName" style="white-space:pre-line"></span><br><button class="btn small sub" id="btnBgmPick">タイトルの曲</button><button class="btn small sub" id="btnBgmMomo">鬼の桃の曲</button><button class="btn small sub" id="btnBgmSontyou">ロード・ビレッジ-オリジンの曲</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><br><button class="btn small sub" id="btnAudioLate">曲を遅らせる</button><button class="btn small sub" id="btnAudioEarly">曲を早める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
+  <div id="bgmRow"><span id="bgmName" style="white-space:pre-line"></span><br><button class="btn small sub" id="btnBgmPick">タイトルの曲</button><button class="btn small sub" id="btnBgmMomo">桃・Shadowの曲</button><button class="btn small sub" id="btnBgmSontyou">ロード・ビレッジ-オリジンの曲</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><br><button class="btn small sub" id="btnAudioLate">曲を遅らせる</button><button class="btn small sub" id="btnAudioEarly">曲を早める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
 <button class="btn sub" id="btnSound">🔇 音を出す</button>
 <button class="btn sub" id="btnHatAgain">🎩 帽子を選び直す</button>
 <button class="btn sub" id="btnBossSkip">⏩ ボス戦を進める</button>
@@ -176,7 +176,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-21-fix6';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-21-ag1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -1430,7 +1430,7 @@ function updateFire(now) {
   shakeScreen(sk < M.shakeSec && !calmMotion ? M.shake * (1 - sk / M.shakeSec) : 0, now);
 }
 
-// ===== シーン3-3「ボス戦」：1戦目は鬼の桃、2戦目は村長。全員の火球で、共通の体力を減らす =====
+// ===== シーン3-3「ボス戦」：1戦目は桃・Shadow、2戦目は村長。全員の火球で、共通の体力を減らす =====
 // 進行（場面と体力）は発表者の端末が決めて配る。攻撃の順番と時刻は場面の始まりからの秒数で決まるので、全員の画面で同じ攻撃が出る
 // 参加者の端末から送るのは、命中した火球の数だけ（映像は送らない）
 const BOSS_SCENE = {
@@ -1454,7 +1454,7 @@ const BOSS_SCENE = {
     { id: 'fight', boss: 'sontyou' }, { id: 'down', boss: 'sontyou', sec: 7.8 }, { id: 'win', boss: null },
   ],
   bosses: {
-    momo: { name: '鬼の桃', label: '第1戦', url: 'models/mdl_boss_momo_v02.glb', chest: 0.5, color: '#ff4a3a', attacks: ['slashH', 'slashV'], first: 2.4, every: 5 },
+    momo: { name: '桃・Shadow', label: '第1戦', url: 'models/mdl_boss_momo_v02.glb', chest: 0.5, color: '#ff4a3a', attacks: ['slashH', 'slashV'], first: 2.4, every: 5 },
     sontyou: { name: 'ロード・ビレッジ-オリジン', en: 'Lord Village origin', label: '最終戦', url: 'models/mdl_boss_sontyou_v03.glb', chest: 0.68, color: '#ffd76a', attacks: ['beam', 'thunder', 'orb'], first: 3.6, every: 6.2 },
   },
   // 攻撃。release：動き出してから放つまで、fly：届くまで、hold：出し続ける長さ（どれも秒）
@@ -1471,6 +1471,18 @@ const BOSS_SCENE = {
     sontyou: { file: 'BGM 効果音/johnnybacon156-the-final-hour-467327.mp3', volume: 0.8, loop: 12.88 },
   },
   sfxVolume: 0.5,
+};
+// 桃・Shadowが倒れる爆発の設定（t は場面の秒数。すべて固定の並びから計算する）
+const MOMO_BOOM = {
+  pops: [
+    { at: 0.3, x: -0.55, dy: 0.35, z: 0.65 },
+    { at: 0.7, x: 0.55, dy: -0.35, z: 0.7 },
+    { at: 1.1, x: -0.1, dy: 0.15, z: 0.75 },
+  ],
+  popDur: 0.55, popSparks: 4, popSparksLow: 2,
+  boomAt: 1.7, endAt: 4.2, hideAt: 1.95, maxWhite: 0.8,
+  bannerAt: 1.9, bannerMs: 2600,
+  cores: 5, coresLow: 3, sparks: 28, sparksLow: 12, smokes: 16, smokesLow: 7,
 };
 // 攻撃と演出の3D（CC0。3DAssets.dev）。色は使うときに塗り替える
 // 斬撃だけは、モデルではなく光の刃を計算で描く（厚みのある模型より、飛ぶ斬撃らしく見えるため）
@@ -1567,6 +1579,117 @@ function makePillar() {
   m.frustumCulled = false; m.renderOrder = 4; m.visible = false; scene.add(m); return m;
 }
 function bossGlow(color, size) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); s.scale.setScalar(size); s.renderOrder = 5; return s; }
+// 衝撃波の輪の画像（1回だけ作って使い回す）
+let ringTex = null;
+function ringTexture() {
+  if (ringTex) return ringTex;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 72, 128, 128, 128);
+  g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.55, 'rgba(255,236,180,0.2)');
+  g.addColorStop(0.76, 'rgba(255,255,255,1)'); g.addColorStop(0.9, 'rgba(255,180,90,0.45)');
+  g.addColorStop(1, 'rgba(255,120,40,0)');
+  c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+  return ringTex = new THREE.CanvasTexture(cv);
+}
+const BOOM_RED = new THREE.Color('#ff5030'), BOOM_WHITE = new THREE.Color('#fff0dd'), BOOM_LOOK_COL = new THREE.Color();
+const BOOM_CORE_A = new THREE.Color('#fff8e6'), BOOM_CORE_B = new THREE.Color('#ff7a1c'), BOOM_CORE_C = new THREE.Color('#b81d08'), BOOM_CORE_COL = new THREE.Color();
+// 桃・Shadowの爆発（1回だけ作って使い回す）
+function makeMomoExplosion() {
+  const C = MOMO_BOOM, rnd = seeded(101), root = new THREE.Group();
+  root.visible = false; scene.add(root);
+  const addSp = (map, color, order, smoke = false) => {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({
+      map, color, transparent: true, depthWrite: false, opacity: 0,
+      blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
+    }));
+    s.frustumCulled = false; s.renderOrder = order; s.visible = false; root.add(s); return s;
+  };
+  const glow = glowTexture(), ring = ringTexture();
+  const pops = C.pops.map(p => {
+    const bits = [];
+    for (let i = 0; i < C.popSparks; i++) {
+      const a = rnd() * Math.PI * 2, elev = (rnd() - 0.3) * 1.1, sp = 1.4 + rnd() * 1.6;
+      bits.push({ s: addSp(glow, i % 2 ? '#ffe599' : '#ff8c3a', 8), dx: Math.cos(a) * Math.cos(elev) * sp, dy: Math.sin(elev) * sp + 0.6, dz: Math.sin(a) * Math.cos(elev) * sp * 0.6, sz: 0.22 + rnd() * 0.16 });
+    }
+    return { ...p, flash: addSp(glow, '#fff7dc', 8), fire: addSp(glow, '#ff6a22', 7), bits };
+  });
+  const cores = [];
+  for (let i = 0; i < C.cores; i++) {
+    const a = i ? (i - 1) * Math.PI * 2 / (C.cores - 1) + 0.4 : 0, r = i ? 0.55 + rnd() * 0.45 : 0;
+    cores.push({ s: addSp(glow, '#fff4d6', 6), ox: Math.cos(a) * r, oy: i ? (rnd() - 0.3) * 0.65 : 0, oz: i ? 0.15 + rnd() * 0.25 : 0.35, base: i ? 3.2 + rnd() * 1.0 : 5.4, dur: i ? 1.25 + rnd() * 0.45 : 1.45, delay: i ? 0.03 + rnd() * 0.08 : 0 });
+  }
+  const rings = [
+    { s: addSp(ring, '#fff2c8', 7), delay: 0, dur: 0.95, max: 9.2, alpha: 0.95 },
+    { s: addSp(ring, '#ff8038', 7), delay: 0.08, dur: 1.25, max: 7.6, alpha: 0.72 },
+  ];
+  const sparkCols = ['#fff5cc', '#ffd15c', '#ff8c2b', '#ff5226'];
+  const sparks = [];
+  for (let i = 0; i < C.sparks; i++) {
+    const a = rnd() * Math.PI * 2, u = rnd() * 1.7 - 0.65, c = Math.sqrt(Math.max(0.05, 1 - Math.min(0.95, u * u))), sp = 2.8 + rnd() * 4.0;
+    sparks.push({ s: addSp(glow, sparkCols[i % sparkCols.length], 8), vx: Math.cos(a) * c * sp, vy: u * sp + 1.0, vz: Math.sin(a) * c * sp * 0.7, sz: 0.2 + rnd() * 0.24, drag: 1.4 + rnd() * 0.9, grav: 1.4 + rnd() * 1.0, dur: 1.15 + rnd() * 1.05 });
+  }
+  const smokeCols = ['#2f2f35', '#3c3c44', '#484852'];
+  const smokes = [];
+  for (let i = 0; i < C.smokes; i++) {
+    const a = rnd() * Math.PI * 2, r = 0.25 + rnd() * 1.25, up = 0.8 + rnd() * 1.1;
+    smokes.push({ s: addSp(glow, smokeCols[i % smokeCols.length], 5, true), dx: Math.cos(a) * r, dy: (rnd() - 0.3) * 0.7, dz: Math.sin(a) * r * 0.6, up, sz0: 1.3 + rnd() * 0.6, sz1: 3.1 + rnd() * 1.3, delay: 0.06 + rnd() * 0.18, dur: 1.85 + rnd() * 0.4, alpha: 0.52 + rnd() * 0.2 });
+  }
+  return boss.boom = { root, pops, cores, rings, sparks, smokes };
+}
+function hideMomoExplosion() { if (boss.boom) boss.boom.root.visible = false; }
+function updateMomoExplosion(m, B, t) {
+  const C = MOMO_BOOM, E = boss.boom || makeMomoExplosion(), low = fireLow();
+  if (t >= C.endAt) { E.root.visible = false; return; }
+  // 毎コマ、ボスの足もとと胸の高さ・大きさに合わせる（鏡の画面でも合うように）
+  E.root.visible = true; E.root.position.copy(m.root.position); E.root.rotation.copy(m.root.rotation); E.root.scale.setScalar(m.root.scale.x);
+  const cy = 3 * B.chest, popLimit = low ? C.popSparksLow : C.popSparks;
+  for (const p of E.pops) {
+    const q = (t - p.at) / C.popDur, on = q >= 0 && q < 1, py = Math.max(0.2, cy + p.dy);
+    p.flash.visible = p.fire.visible = on;
+    if (on) {
+      const k = 1 - Math.pow(1 - q, 3);
+      p.flash.position.set(p.x, py, p.z + 0.05); p.flash.scale.setScalar(0.4 + 1.3 * k); p.flash.material.opacity = Math.pow(1 - q, 1.8);
+      p.fire.position.set(p.x, py + 0.22 * q, p.z); p.fire.scale.setScalar(0.5 + 1.8 * k); p.fire.material.opacity = Math.sin(Math.PI * Math.min(1, q * 1.15)) * (1 - q * 0.6);
+    }
+    p.bits.forEach((b, i) => {
+      const dt = t - p.at, ok = on && i < popLimit; b.s.visible = ok; if (!ok) return;
+      b.s.position.set(p.x + b.dx * dt, Math.max(0.1, py + b.dy * dt - 1.1 * dt * dt), p.z + b.dz * dt);
+      b.s.scale.setScalar(b.sz * (1 - q * 0.5)); b.s.material.opacity = 1 - q;
+    });
+  }
+  const e = t - C.boomAt, bigOn = e >= 0 && t < C.endAt;
+  const coreLimit = low ? C.coresLow : C.cores, sparkLimit = low ? C.sparksLow : C.sparks, smokeLimit = low ? C.smokesLow : C.smokes;
+  E.cores.forEach((c, i) => {
+    const dt = e - c.delay, q = dt / c.dur, ok = bigOn && i < coreLimit && q >= 0 && q < 1;
+    c.s.visible = ok; if (!ok) return;
+    const grow = 1 - Math.pow(1 - Math.min(1, q * 2.6), 3);
+    c.s.position.set(c.ox * (0.4 + 1.2 * q), Math.max(0.25, cy + c.oy * (0.4 + 1.1 * q) + 0.45 * q), 0.25 + c.oz);
+    c.s.scale.setScalar(c.base * (0.18 + 0.82 * grow + 0.22 * q));
+    BOOM_CORE_COL.copy(q < 0.35 ? BOOM_CORE_A : BOOM_CORE_B).lerp(q < 0.35 ? BOOM_CORE_B : BOOM_CORE_C, q < 0.35 ? q / 0.35 : (q - 0.35) / 0.65);
+    c.s.material.color.copy(BOOM_CORE_COL); c.s.material.opacity = Math.min(1, q * 10) * Math.pow(1 - q, 1.45);
+  });
+  for (const r of E.rings) {
+    const dt = e - r.delay, q = dt / r.dur, ok = bigOn && q >= 0 && q < 1;
+    r.s.visible = ok; if (!ok) continue;
+    r.s.position.set(0, cy, 0.55); r.s.scale.setScalar(0.6 + r.max * (1 - Math.pow(1 - q, 3)));
+    r.s.material.opacity = r.alpha * Math.pow(1 - q, 1.7);
+  }
+  E.sparks.forEach((sp, i) => {
+    const q = e / sp.dur, ok = bigOn && i < sparkLimit && q >= 0 && q < 1;
+    sp.s.visible = ok; if (!ok) return;
+    const f = (1 - Math.exp(-sp.drag * e)) / sp.drag;
+    sp.s.position.set(sp.vx * f, Math.max(0.1, cy + sp.vy * f - 0.5 * sp.grav * e * e), 0.35 + sp.vz * f);
+    sp.s.scale.setScalar(sp.sz * (1 - q * 0.55)); sp.s.material.opacity = Math.min(1, q * 12) * Math.pow(1 - q, 1.3);
+  });
+  E.smokes.forEach((sm, i) => {
+    const dt = e - sm.delay, q = dt / sm.dur, ok = bigOn && i < smokeLimit && q >= 0 && q < 1;
+    sm.s.visible = ok; if (!ok) return;
+    const spread = 1 - Math.pow(1 - q, 2.2);
+    sm.s.position.set(sm.dx * (0.3 + 1.35 * spread), Math.max(0.25, cy + sm.dy * spread + sm.up * q), 0.2 + sm.dz * spread);
+    sm.s.scale.setScalar(sm.sz0 + (sm.sz1 - sm.sz0) * spread);
+    sm.s.material.opacity = sm.alpha * Math.min(1, q * 6) * Math.pow(1 - q, 1.5);
+  });
+}
 function fxOpacity(o, v) { o.traverse(m => { if (m.material) m.material.opacity = v; }); }
 function preloadBosses() { Object.keys(BOSS_SCENE.bosses).forEach(loadBoss); Object.keys(BOSS_FX).forEach(loadBossFx); }
 
@@ -1583,6 +1706,7 @@ function stopBoss() {
   for (const m of Object.values(boss.models)) m.root.visible = false;
   if (boss.pillar) boss.pillar.visible = false;
   clearTimeout(boss.esRetry); boss.esRetry = null; boss.esWait = BOSS_SCENE.hitsRetrySec;
+  hideMomoExplosion();
   if (boss.es) { boss.es.close(); boss.es = null; }
   boss.cur = null; boss.banner = null;
 }
@@ -1592,7 +1716,7 @@ function enterBossPhase(p, elapsed = 0) {
   const ph = bossPhase(), B = ph.boss && BOSS_SCENE.bosses[ph.boss];
   boss.at = performance.now() - elapsed * 1000; boss.done = -1; boss.marks = {}; boss.hitAt = 0;
   if (ph.id !== 'down') { boss.hp = 1; boss.shownHp = ph.id === 'in' ? 0 : 1; } else boss.hp = 0;
-  clearBossAttack(); fire.balls.forEach(dropBall); fire.balls = [];
+  clearBossAttack(); hideMomoExplosion(); fire.balls.forEach(dropBall); fire.balls = [];
   if (ph.id === 'in') for (const m of Object.values(boss.models)) { m.mixer.stopAllAction(); m.play = null; }   // 前の動きを残さない
   if (ph.id === 'fight') { boss.fightAt = performance.now(); showBossBanner(ph.boss === 'momo' ? '戦い、開始！' : B.name, ph.boss === 'momo' ? '指で円を描いて火球　手を開くと1秒だけ盾' : B.en, B.color, 2200); if (elapsed < 1 && ph.boss === 'sontyou') bossBurst(); }
   if (ph.id === 'win') showBossBanner('勝利！', 'みんなの魔法で、ボスを倒しました', '#ffe27a', 9000);
@@ -1742,7 +1866,7 @@ function updateBoss(dt) {
   boss.shownHp += ((ph.id === 'in' ? clamp01((t - 3.8) / 1.6) : boss.hp) - boss.shownHp) * Math.min(1, dt * (ph.id === 'in' ? 12 : 5));
   const m = boss.models[ph.boss] || null; if (ph.boss && !m) loadBoss(ph.boss);
   for (const k of Object.values(boss.models)) if (k !== m) k.root.visible = false;
-  boss.cur = m; if (boss.pillar) boss.pillar.visible = false;
+  boss.cur = m; if (boss.pillar) boss.pillar.visible = false; hideMomoExplosion();
   if (ph.id === 'win') {
     bossMark('win', 0.1, () => sfx('win'));
     for (let i = 0; i < 5; i++) bossMark('conf' + i, 0.2 + i * 1.6, () => presBurst(camera.position.clone(), fireLow() ? 90 : 260, true));
@@ -1751,7 +1875,7 @@ function updateBoss(dt) {
   m.root.visible = true; if (!m.placed) { m.placed = true; placeBoss(m, 0); }
   const B = BOSS_SCENE.bosses[ph.boss]; let rise = 0, shade = 1, white = 0, solid = 1, glow = 0.28;
   if (ph.id === 'in' && ph.boss === 'momo') {
-    // 鬼の桃：空から落ちてきて、ほえる（曲が大きくなる3.4秒に着地）
+    // 桃・Shadow：空から落ちてきて、ほえる（曲が大きくなる3.4秒に着地）
     const k = clamp01((t - 2.5) / 0.9); rise = 9 * (1 - k * k); m.root.visible = t > 2.5;
     if (t < 3.7) bossPlay(m, 'idle'); else if (t < 5.4) bossPlay(m, 'roar', t - 3.7); else bossPlay(m, 'idle');
     bossMark('land', 3.4, () => { sfx('land'); fire.shakeAt = now; presBurst(m.root.position.clone(), fireLow() ? 40 : 120); });
@@ -1783,12 +1907,25 @@ function updateBoss(dt) {
     const q = up > 0.2 && Math.random() < (fireLow() ? 0.25 : 0.8) ? toScreen(P.localToWorld(new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 3.4, 0)), 1) : null;
     if (q) magic.sparks.push({ x: q.x, y: q.y, vx: (Math.random() - 0.5) * 30, vy: -q.px * (1.6 + Math.random() * 1.6), life: 1.3, max: 1.3, size: 3 + Math.random() * 6, hue: 46, rot: Math.random() * 6 });
   } else if (ph.id === 'down') {
-    bossPlay(m, 'down', t); white = 0.7 * smooth(1.6, 3.4, t); solid = 1 - smooth(2.4, 3.9, t); rise = 0.8 * smooth(2.2, 4, t); glow = 0.25 * (1 - smooth(2, 3.6, t)); m.root.visible = t < 4;
-    bossMark('down', 0.05, () => { sfx('down'); presBurst(bossChest(), fireLow() ? 50 : 160); showBossBanner(`${B.name}を倒した！`, ph.boss === 'momo' ? 'しかし、まだ気配が……' : '', B.color, 3600); });
-    bossMark('fade', 2.6, () => presBurst(bossChest(), fireLow() ? 50 : 160));
+    // 桃・Shadow：小さな爆発のあと、1.7秒に胸から大爆発して消える
+    const C = MOMO_BOOM;
+    bossPlay(m, 'down', t);
+    let popGlow = 0;
+    C.pops.forEach((p, i) => {
+      bossMark('pop' + i, p.at, () => sfx('hit'));
+      const q = (t - p.at) / 0.28; if (q >= 0 && q < 1) popGlow += 0.18 * (1 - q);
+    });
+    bossMark('boom', C.boomAt, () => { sfx('explode'); fire.flashColor = '#ffffff'; fire.flashAt = now; fire.shakeAt = now; });
+    bossMark('banner', C.bannerAt, () => showBossBanner(`${B.name}を倒した！`, 'しかし、まだ気配が……', B.color, C.bannerMs));
+    white = Math.min(C.maxWhite, 0.72 * smooth(0.05, 1.65, t) + popGlow + 0.12 * smooth(1.55, C.boomAt, t));
+    solid = 1 - smooth(C.boomAt, C.hideAt - 0.02, t);
+    glow = (0.28 + 0.42 * smooth(0.2, C.boomAt, t)) * (1 - smooth(C.boomAt, C.hideAt, t));
+    m.root.visible = t < C.hideAt;
+    BOOM_LOOK_COL.copy(BOOM_RED).lerp(BOOM_WHITE, smooth(0.4, C.boomAt, t));
   }
   placeBoss(m, rise * m.root.scale.x);
-  bossLook(m, shade, white, solid, ph.id === 'down' ? '#fff0c0' : '#ffb080');
+  if (ph.id === 'down' && ph.boss === 'momo') updateMomoExplosion(m, B, t);
+  bossLook(m, shade, white, solid, ph.id === 'down' ? (ph.boss === 'momo' ? BOOM_LOOK_COL : '#fff0c0') : '#ffb080');
   m.glow.material.opacity = glow * (0.85 + 0.15 * Math.sin(now / 300)); m.floor.rotation.z = now / 2400;
   m.mixer.update(dt);
 }
@@ -1982,6 +2119,7 @@ const SFX = {
   far: () => { sfxNoise('lowpass', 420, 60, 2, 2, 0.15, 1, 0.2); },                                                                                       // 遠くの雷
   gather: () => { sfxTone('sine', 160, 980, 3.1, 0.22, 0, 2.6); sfxNoise('bandpass', 400, 3600, 3.1, 0.3, 0, 1.4, 2.8); },                                       // 光を集める
   burst: () => { sfxTone('sine', 150, 28, 1.5, 1.2); sfxNoise('highpass', 5200, 1800, 1.6, 0.5); sfxNoise('lowpass', 2400, 70, 1.2, 0.9); },                     // 目覚め
+  explode: () => { sfxTone('sine', 135, 22, 1.8, 1.25); sfxTone('sawtooth', 95, 26, 0.9, 0.35); sfxNoise('lowpass', 2800, 55, 2.2, 1.25, 0, 0.9, 0.01); sfxNoise('bandpass', 1400, 220, 1.2, 0.7, 0.04, 1.1, 0.02); },   // 大爆発
   ascend: () => { [392, 494, 587, 784, 988].forEach((f, i) => { sfxTone('sine', f, f, 5 - i * 0.5, 0.2, i * 0.45, 0.8); sfxTone('triangle', f * 2, f * 2, 3.4 - i * 0.3, 0.06, i * 0.45 + 0.2, 0.5); }); sfxNoise('highpass', 5200, 8000, 4.5, 0.12, 0.6, 0.7, 2); },   // 天界に戻る
   down: () => { sfxTone('sawtooth', 320, 40, 1.5, 0.35); sfxNoise('lowpass', 1800, 50, 1.8, 1.1); sfxTone('sine', 90, 25, 1.6, 0.9, 0.1); },                      // 倒れる
   win: () => { [[523, 0], [523, 0.16], [523, 0.32], [784, 0.48], [659, 0.86], [784, 1.04], [1047, 1.22]].forEach(([f, d], i) => { const l = i === 6 ? 1.6 : i === 3 ? 0.4 : 0.2; sfxTone('sawtooth', f, f, l, 0.3, d); sfxTone('square', f / 2, f / 2, l, 0.2, d); sfxTone('triangle', f * 1.5, f * 1.5, l, 0.2, d); }); },   // 勝利のファンファーレ
@@ -2904,7 +3042,7 @@ const PRES_STEPS = [
   { name: 'ARとは②（VRが消えてARだけ残る）' },
   { name: '帽子（代表者が選んでかぶる）' },
   { name: '魔法の練習（火球で的を狙う・盾で防御）' },
-  { name: 'ボス戦（鬼の桃 → ロード・ビレッジ-オリジン）' },
+  { name: 'ボス戦（桃・Shadow → ロード・ビレッジ-オリジン）' },
   { name: 'キャンパス模型とマスコット（手のひらで回す）' },
   { name: 'フィナーレ' }
 ];
@@ -3417,7 +3555,7 @@ function renderStandby() {
   $('faceText').textContent = pres.faceBtn ? '✅ 正面に合わせました。このままお待ちください' : 'スマホを前のモニターに向けて、「正面に合わせる」を押してください';
   $('btnFace').textContent = pres.faceBtn ? 'もう一度合わせる' : '正面に合わせる';
   $('bgmRow').style.display = PARAM_AUDIENCE ? 'none' : 'block';
-  $('bgmName').textContent = ['title', 'momo', 'sontyou'].map((k, i) => `${['タイトル', '鬼の桃', 'ロード・ビレッジ-オリジン'][i]}の曲：${bgm.songs[k] && bgm.songs[k].buf ? bgm.songs[k].name : 'なし（音なしで進みます）'}`).join('\n') + `\n曲のタイミング：${audioTrim.sec > 0 ? '+' : ''}${audioTrim.sec.toFixed(2)}秒`;
+  $('bgmName').textContent = ['title', 'momo', 'sontyou'].map((k, i) => `${['タイトル', '桃・Shadow', 'ロード・ビレッジ-オリジン'][i]}の曲：${bgm.songs[k] && bgm.songs[k].buf ? bgm.songs[k].name : 'なし（音なしで進みます）'}`).join('\n') + `\n曲のタイミング：${audioTrim.sec > 0 ? '+' : ''}${audioTrim.sec.toFixed(2)}秒`;
   $('btnBgmTest').style.display = bgm.songs.title && bgm.songs.title.buf ? 'inline-block' : 'none';
 }
 
