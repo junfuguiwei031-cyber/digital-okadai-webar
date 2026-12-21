@@ -176,7 +176,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-20-campus2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-21-fix6';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -334,7 +334,7 @@ function roomEnvMap() {
 const glbCache = {};
 function loadGlb(id) {
   if (!glbCache[id]) {
-    glbCache[id] = new GLTFLoader().loadAsync(GLB_MODELS[id]).then(g => {
+    glbCache[id] = loadRetry(GLB_MODELS[id]).then(g => {   // 混んだWi-Fiで失敗したときは、3回まで読み直す
       if (id === MASCOT_ID) g.scene.traverse(o => { if (o.isMesh) { o.material.envMap = roomEnvMap(); o.material.envMapIntensity = 1.0; } });
       return g.scene;
     })
@@ -665,26 +665,33 @@ const GESTURES = {
   } }
 };
 
+const VISION_WAIT = '人物モードを準備中です（初回は数秒〜数十秒かかります）';
 async function loadVision(enableAfter = true) {
   vis.status = 'loading'; updatePersonButtons(); updateHud();
-  if (enableAfter) showMsg('人物モードを準備中です（初回は数秒〜数十秒かかります）', 0);
+  if (enableAfter) showMsg(VISION_WAIT, 0);
   try {
     const { FilesetResolver, PoseLandmarker, GestureRecognizer, FaceLandmarker } = await import(MP_MODULE);
     const fileset = await FilesetResolver.forVisionTasks(MP_WASM);
-    const make = async (delegate) => {
-      vis.pose = await PoseLandmarker.createFromOptions(fileset, {
+    // 3つともそろってから使い始める。途中で失敗したら、できた分を片付ける（次にその段階へ進んだとき、読み込み直せるようにするため）
+    const makeAll = async (delegate, made) => {
+      made.pose = await PoseLandmarker.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: POSE_MODEL, delegate },
         runningMode: 'VIDEO', numPoses: 3, outputSegmentationMasks: true
       });
-      vis.gesture = await GestureRecognizer.createFromOptions(fileset, {
+      made.gesture = await GestureRecognizer.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: GESTURE_MODEL, delegate },
         runningMode: 'VIDEO', numHands: 4
       });
       // 顔の認識：近くの人の帽子を正確に合わせるため
-      vis.face = await FaceLandmarker.createFromOptions(fileset, {
+      made.face = await FaceLandmarker.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: FACE_MODEL, delegate },
         runningMode: 'VIDEO', numFaces: 4
       });
+    };
+    const make = async (delegate) => {
+      const made = {};
+      try { await makeAll(delegate, made); } catch (e) { for (const m of Object.values(made)) { try { m.close(); } catch (x) { /* 無視 */ } } throw e; }
+      Object.assign(vis, made);
     };
     try { await make('GPU'); } catch (e) { console.warn('GPUで準備できないためCPUで実行します', e); await make('CPU'); }
     vis.status = 'on';
@@ -692,6 +699,7 @@ async function loadVision(enableAfter = true) {
     // プレゼンモードで準備中に「人物モード」の段階まで進んでいたら、そのままONにする
     // （手のひらにAR・VRを出す段階でも、手の認識を使う）
     vis.enabled = state.mode === 'present' ? !!(peopleStep(pres.step) || palmModeFor(pres.step) || pres.step === ST.CAMPUS) : enableAfter;
+    if (ui.msg.textContent === VISION_WAIT) ui.msg.style.display = 'none';   // 終わったら、準備中の表示を消す
     if (enableAfter && vis.enabled && !vis.palmMode && !hatStep(pres.step) && pres.step !== ST.CAMPUS && !renderer.xr.isPresenting) showMsg('人物モード ON：チョキ✌️で帽子、グー✊を1.5秒で外す、手を開くと水晶（サンタ帽の人はグー以外いつでも）。指でぐるぐる円を描くと魔法', 5000);
   } catch (e) {
     vis.status = 'error';
@@ -1186,10 +1194,14 @@ async function useCamera(facing) {
   };
   state.stream.getTracks().forEach(t => t.stop());   // 先に止めないと、次のカメラを使えない端末がある
   try {
-    const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing } }, audio: false });
+    let st = null;
+    for (let i = 1; !st; i++) {   // 前のカメラが放されるのを待てずに失敗することがあるので、3回まで試す
+      try { st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing } }, audio: false }); }
+      catch (e) { if (i >= 3 || my !== camUse.seq) throw e; await new Promise(ok => setTimeout(ok, 600 * i)); if (my !== camUse.seq) return; }
+    }
     if (my !== camUse.seq) { st.getTracks().forEach(t => t.stop()); return; }   // 待っている間に、もう一度切り替わった
     set(st);
-  } catch (e) { if (my === camUse.seq) { reportError('カメラの切り替え', e); showMsg('カメラを切り替えられませんでした', 4000); } }
+  } catch (e) { if (my === camUse.seq) { camUse.facing = null; reportError('カメラの切り替え', e); showMsg('カメラを切り替えられませんでした', 4000); } }   // null：次の段階へ進んだときに、もう一度試す
 }
 
 // 代表者の帽子を決める（発表者：かぶったとき・外したとき、参加者：合図を受け取ったとき）
@@ -2571,9 +2583,12 @@ function drawStar(ctx, x, y, r, rot) {
 
 function drawPeopleFx() {
   fxCtx.clearRect(0, 0, fx.width, fx.height);
-  if (!vis.enabled || (state.mode !== 'ar' && state.mode !== 'present')) return;
-  const vr = videoRect();
-  if (!vr) return;
+  if (state.mode !== 'ar' && state.mode !== 'present') return;
+  const vr = vis.enabled ? videoRect() : null;
+  if (!vr) {   // カメラがない・認識の準備中でも、ボスの体力や合図は見せる
+    if (boss.on && state.mode === 'present') { drawBossHud(fxCtx); drawTexts(fxCtx); }
+    return;
+  }
   if (pres.step === ST.HAT && state.mode === 'present') { drawHatStage(fxCtx); drawMagic(fxCtx); return; }
   if (magicStep(pres.step) && state.mode === 'present') { drawShields(fxCtx); drawMagic(fxCtx); if (boss.on) drawBossHud(fxCtx); else if (fire.shot) drawGuardCue(fxCtx, (fire.shot.start - performance.now()) / 1000 + MAGIC_SCENE.shot.flySec, '反撃が来る！'); drawTexts(fxCtx); drawCooldown(fxCtx); return; }
   // 人の部分だけカメラ映像を上に描き直す → 3Dの立方体が人の後ろに隠れて見える
@@ -2720,6 +2735,7 @@ function iconFor(st) {
   return { granted: '✅', denied: '❌', error: '⚠️', notneeded: '✅', unknown: '⬜', asking: '⏳' }[st] || '⬜';
 }
 
+let permAskAt = 0;   // 許可や準備を待ち始めた時刻
 function renderPerm() {
   const rows = PERM_ITEMS.map(item => {
     const p = perm[item.key];
@@ -2738,9 +2754,13 @@ function renderPerm() {
   const keys = state.pendingMode === 'present' ? ['cam', 'motion'] : ['geo', 'cam', 'motion'];
   const allOk = keys.every(ok);
   const anyDenied = keys.some(k => perm[k].status === 'denied');
-  $('btnPermGo').disabled = state.pendingMode === 'present' ? false : !(ok('geo') || ok('cam'));
+  // カメラなどの準備中に始めると、あとから映像が届いても使えない。終わるまで待つ（20秒たっても終わらなければ、そのまま始められるようにする）
+  if (!keys.some(k => perm[k].status === 'asking')) permAskAt = 0;
+  else if (!permAskAt) { permAskAt = performance.now(); setTimeout(renderPerm, 20100); }
+  const waiting = permAskAt > 0 && performance.now() - permAskAt < 20000;
+  $('btnPermGo').disabled = waiting || (state.pendingMode === 'present' ? false : !(ok('geo') || ok('cam')));
   const goLabel = state.pendingMode === 'present' ? 'プレゼンモードを始める' : 'ARを始める';
-  $('btnPermGo').textContent = allOk ? goLabel : 'このまま始める（一部の機能が使えません）';
+  $('btnPermGo').textContent = waiting ? '準備しています…' : allOk ? goLabel : 'このまま始める（一部の機能が使えません）';
   $('btnPermAll').style.display = allOk ? 'none' : 'block';
   $('btnPermReload').style.display = anyDenied ? 'block' : 'none';
 }
@@ -3727,7 +3747,7 @@ function goStep(i, elapsed = 0) {
   if (s === ST.STANDBY) hatShow.id = null;
   if (s === ST.ARVR && !PARAM_AUDIENCE && DEBUG_TITLE == null) HAT_MODELS.forEach(d => getHat(d.id));   // 発表者は、帽子を前もって読み込んでおく
   if (peopleStep(s) || newPalmMode || s === ST.CAMPUS) {   // 参加者のスマホでも人物モード（手の認識）を動かす
-    if (!vis.pose && vis.status !== 'loading') loadVision(true);
+    if (!vis.pose && vis.status !== 'loading') { if (state.stream) loadVision(true); }   // カメラがない端末では読み込まない
     else if (vis.pose) { vis.enabled = true; updatePersonButtons(); }
   } else if (vis.enabled) {
     vis.enabled = false; vis.persons = []; vis.hasMask = false; clearHats(); clearPalms(); updatePersonButtons();
