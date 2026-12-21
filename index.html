@@ -298,6 +298,21 @@ const VR_SCENE = {
   ],
 };
 
+// ===== フィナーレ「部屋の大スクリーンへ近づいて暗転する」の設定 =====
+const FINALE_SCENE = {
+  // 始まりからの秒数
+  sec: { open: 1.2, moveFrom: 1.5, moveTo: 11, darkFrom: 11.5, darkTo: 14 },
+  // あとで部屋のGLBに差し替えるときの欄（null のときは仮の部屋を使う）
+  // { url, scale, position, rotationY, screen: { center, width, height } } の形で書く
+  room: null,
+  screen: { width: 3.2, height: 1.8, center: [0, 0.25, -6] },   // 大スクリーンの幅・高さ・中心（m）
+  fill: 1.25,          // 最後にスクリーンが画面のどれだけを占めるか
+  dim: 0,              // フィナーレ中のカメラ映像の明るさ
+  minDist: 0.7,        // スクリーンに近づく最短距離（m）
+  xrDist: 1.6,         // ゴーグルで酔わないように止める距離（m）
+  roomSize: { width: 7, depth: 9, height: 2.8, floorY: -1.5 },   // 仮の部屋の広さと床の高さ（m）
+};
+
 // spots.json が読めないとき用の内蔵データ（津島キャンパス付近の仮の座標）
 const DEFAULT_DATA = {
   version: 1, exportedAt: 'embedded',
@@ -587,7 +602,7 @@ function rememberColors(obj) {
   obj.traverse(o => { if (o.isMesh && o.material && o.material.color) o.userData.baseColor = o.material.color.clone(); });
 }
 function bounce(entry) { entry.bounceStart = performance.now() / 1000; }
-function bounceAll() { for (const s of state.spots) bounce(s); if (typeof pres !== 'undefined') [...pres.items, ...(pres.mascot ? [pres.mascot] : [])].forEach(it => { it.bounceStart = performance.now() / 1000; }); }
+function bounceAll() { for (const s of state.spots) bounce(s); if (typeof pres !== 'undefined' && pres.mascot) pres.mascot.bounceStart = performance.now() / 1000; }
 function animateSpots() {
   const t = performance.now() / 1000;
   const spin = t < anim.spinBoostUntil ? 4 : 0.6;
@@ -2877,7 +2892,7 @@ if (inLine) {
 // 開始時にカメラが向いている方向を「正面」として、周りにオブジェクトを並べる
 const pres = {
   root: new THREE.Group(),
-  step: 0, items: [], title: null,
+  step: 0, title: null,
   centered: false, startedAt: 0, dragLook: false, gotOrientation: false,
   yaw: 0, pitch: 0,
   particles: null
@@ -2900,10 +2915,9 @@ const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, HAT: 4, MAGIC: 5, BOSS: 6
 function hatStep(s) { return s === ST.HAT || magicStep(s); }
 // 火球と盾を使う段階（練習・ボス戦）
 function magicStep(s) { return s === ST.MAGIC || s === ST.BOSS; }
-function peopleStep(s) { return hatStep(s) || s === ST.FINALE; }
+function peopleStep(s) { return hatStep(s); }
 // その段階で手のひらに出すもの：'arvr'＝左の手にAR・右の手にVR、'ar'＝ARだけ、null＝水晶（人物モード）
 function palmModeFor(s) { return s === ST.ARVR ? 'arvr' : s === ST.ARONLY ? 'ar' : null; }
-const PRES_COLORS = [0x3b82f6, 0xf97316, 0x22c55e, 0xe11d48, 0xa855f7, 0x14b8a6, 0xfacc15, 0x6366f1];
 
 function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return x >= 1 ? 1 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
 
@@ -3414,22 +3428,6 @@ function buildPresentation() {
   const titleWrap = new THREE.Group(); titleWrap.position.set(0, 0.35, -4); titleWrap.add(title);
   pres.root.add(titleWrap);
   pres.title = { obj: titleWrap, mesh: title, appearAt: -1, visible: false, bounceStart: -10, phase: 0 };
-  // 立方体：周り360°に8個（正面寄りから順に出る）
-  const angles = [-35, 35, -75, 75, -120, 120, -165, 165];
-  angles.forEach((deg, i) => {
-    const r = 3.2 + (i % 3) * 0.6;
-    const a = deg * DEG;
-    const wrap = new THREE.Group();
-    wrap.position.set(Math.sin(a) * r, -0.5 + (i % 4) * 0.35, -Math.cos(a) * r);
-    const cube = makeMarkerCube(PRES_COLORS[i % PRES_COLORS.length]);
-    cube.position.y = -0.5;
-    const holder = new THREE.Group(); holder.add(cube);
-    wrap.add(holder);
-    wrap.scale.setScalar(0.001);
-    pres.root.add(wrap);
-    rememberColors(cube);
-    pres.items.push({ obj: wrap, holder, model: cube, order: i, appearAt: -1, visible: false, bounceStart: -10, phase: Math.random() * 6.28, size: 0.55 + (i % 3) * 0.12 });
-  });
   title.scale.setScalar(0.001);
   // パーティクル
   const N = 600;
@@ -3740,14 +3738,19 @@ function goStep(i, elapsed = 0) {
     startTitleScene(elapsed); playBgm(elapsed);
     ui.msg.style.display = 'none';   // 前の段階のお知らせがタイトルに重ならないように消す
   } else if (s !== ST.TITLE && prev === ST.TITLE) { stopTitleScene(); stopBgm(); }
-  if (s !== ST.BOSS || prev !== ST.BOSS) ui.cam.style.opacity = s === ST.TITLE ? TITLE_SCENE.cameraDim : 1;   // 宇宙を目立たせるため、カメラの映像を少し暗くする
+  if (s === ST.FINALE) {
+    ensureFinale();
+    updateFinale();
+  } else {
+    hideFinale();
+    if (s !== ST.BOSS || prev !== ST.BOSS) ui.cam.style.opacity = s === ST.TITLE ? TITLE_SCENE.cameraDim : 1;   // 宇宙を目立たせるため、カメラの映像を少し暗くする
+  }
   renderStandby();
-  setVisible(pres.title, s === ST.FINALE);   // ほかのものが主役の段階ではタイトルを隠す
-  setVisible(pres.mascot, s === ST.CAMPUS || s === ST.FINALE);
+  setVisible(pres.title, false);   // ほかのものが主役の段階ではタイトルを隠す
+  setVisible(pres.mascot, s === ST.CAMPUS);
   setVisible(pres.campus, s === ST.CAMPUS);
   $('credit').style.display = s === ST.CAMPUS ? 'block' : 'none';
   $('hatCredit').style.display = s === ST.HAT ? 'block' : 'none';
-  pres.items.forEach((it, k) => setVisible(it, s === ST.FINALE, s === ST.FINALE ? k * 0.12 : 0));   // 立方体はフィナーレだけに出る
   const inXR = renderer.xr.isPresenting;
   if (s === ST.MAGIC && prev !== ST.MAGIC && !inXR) showMsg('魔法の練習：指で円を描くと、正面の的へ火球。手を開いて前に出すと防御', 7000);
   if (s === ST.ARVR && prev !== ST.ARVR && !inXR) showMsg('左手にAR、右手にVRの板が乗ります。右手を握るとVR（もう一度握ると別の景色）、左手を握るとARに戻ります', 7000);
@@ -3772,11 +3775,6 @@ function goStep(i, elapsed = 0) {
   } else if (vis.enabled) {
     vis.enabled = false; vis.persons = []; vis.hasMask = false; clearHats(); clearPalms(); updatePersonButtons();
   }
-  if (s === ST.FINALE && prev !== ST.FINALE) {
-    anim.rainbowUntil = performance.now() + 8000; anim.spinBoostUntil = performance.now() / 1000 + 8;
-    bounceAll();
-    presBurst(camera.position.clone().add(new THREE.Vector3(0, 0, 0)), 400, true);
-  }
   $('presStep').textContent = `${s + 1} / ${PRES_STEPS.length}　${PRES_STEPS[s].name}`;
   if (!PARAM_AUDIENCE && DEBUG_TITLE == null) syncBroadcast();   // 参加者のスマホにも同じ段階を伝える
   updateHud();
@@ -3795,8 +3793,6 @@ function updatePresentation() {
     if (!pres.centered && pres.gotOrientation && now - pres.firstOrientAt > 0.8) recenter();  // 向きが落ち着いてから正面を決める
     if (!pres.gotOrientation && !pres.dragLook && now - pres.startedAt > 1.5) { pres.dragLook = true; updateHud(); }
   }
-  const rainbow = performance.now() < anim.rainbowUntil;
-  const spin = now < anim.spinBoostUntil ? 4 : 0.8;
   // タイトル
   const T = pres.title;
   if (T.visible && !ts.root.visible) { titleFx.show.value = 1; titleFx.light.value = 0; shineTitle(T.mesh, now - T.appearAt, smooth(0, 0.8, now - T.appearAt), 0); }
@@ -3804,28 +3800,215 @@ function updatePresentation() {
   T.mesh.scale.setScalar(Math.max(0.001, tk * fitScale(TITLE_SCENE.titleWidth * 1.13, 4)));   // 縦長の画面でも、端が切れないようにする
   T.obj.position.y = 0.35 + 0.08 * Math.sin(now * 1.5);
   T.mesh.lookAt(camera.position);
-  // 立方体
-  for (const it of pres.items) {
-    let k;
-    if (it.visible) k = now < it.appearAt ? 0 : easeOutBack((now - it.appearAt) / 0.6);
-    else k = Math.max(0, 1 - Math.max(0, now - it.appearAt) / 0.3);
-    it.obj.scale.setScalar(Math.max(0.001, k * it.size));
-    if (it.visible && !it.burstDone && now >= it.appearAt) { it.burstDone = true; presBurst(it.obj.getWorldPosition(new THREE.Vector3()), 50); }
-    it.holder.rotation.y += spin * dt;
-    const bt = now - it.bounceStart;
-    const jump = bt >= 0 && bt < 0.7 ? Math.sin(bt / 0.7 * Math.PI) * 1.2 : 0;
-    it.holder.position.y = 0.12 * Math.sin(now * 2 + it.phase) + jump;
-    it.model.traverse(o => {
-      if (!o.isMesh || !o.userData.baseColor) return;
-      if (rainbow) o.material.color.setHSL((now * 0.3 + it.phase / 6.28 + o.position.y) % 1, 0.8, 0.55);
-      else o.material.color.copy(o.userData.baseColor);
-    });
-  }
   updateShowModels(now);
   updateTitleScene(dt, now);
   updateArVr(dt, now);
   updateVr();
+  updateFinale();
   updateParticles(dt);
+}
+
+// ===== フィナーレ（部屋の大スクリーンへ近づいて暗転する）=====
+const finale = { built: false, root: null, mock: null, glb: null, screen: null, fade: null, mats: [], lastAlpha: -1 };
+
+function finaleScreenCfg() {
+  const base = FINALE_SCENE.screen, r = FINALE_SCENE.room && FINALE_SCENE.room.screen;
+  return {
+    width: (r && r.width) || base.width,
+    height: (r && r.height) || base.height,
+    center: (r && r.center) || base.center,
+  };
+}
+
+// 部屋の材質をまとめて管理（open の間に透明度を変えるため）
+function trackFinaleMats(obj) {
+  obj.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of list) {
+      if (finale.mats.some(x => x.mat === m)) continue;
+      finale.mats.push({ mat: m, baseOpacity: m.opacity == null ? 1 : m.opacity, baseTransparent: !!m.transparent });
+    }
+  });
+}
+
+// 大スクリーンの絵（1280×720 を一度だけ作る）
+function makeFinaleScreenTexture() {
+  const cv = document.createElement('canvas'); cv.width = 1280; cv.height = 720;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(640, 340, 60, 640, 360, 760);
+  g.addColorStop(0, '#162b56'); g.addColorStop(0.55, '#0c1a38'); g.addColorStop(1, '#060d1f');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 1280, 720);
+  ctx.strokeStyle = 'rgba(147, 197, 253, 0.22)'; ctx.lineWidth = 4; ctx.strokeRect(36, 36, 1208, 648);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(96, 165, 250, 0.55)'; ctx.shadowBlur = 28;
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 124px "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif';
+  ctx.fillText('デジタル岡大', 640, 315);
+  ctx.shadowBlur = 10; ctx.fillStyle = '#cbd5e1';
+  ctx.font = '40px "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif';
+  ctx.fillText('ご覧いただき、ありがとうございました', 640, 445);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// スクリーンの周りに広がる淡い光
+function makeFinaleGlowTexture() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const ctx = cv.getContext('2d'), g = ctx.createRadialGradient(128, 128, 20, 128, 128, 128);
+  g.addColorStop(0, 'rgba(147, 197, 253, 0.65)'); g.addColorStop(0.55, 'rgba(59, 130, 246, 0.25)'); g.addColorStop(1, 'rgba(59, 130, 246, 0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// 仮の部屋（床・壁4枚・天井・正面の黒い枠・机）
+function buildFinaleMockRoom(sc) {
+  const R = FINALE_SCENE.roomSize, W = R.width, D = R.depth, H = R.height, floorY = R.floorY;
+  const ceilY = floorY + H, yMid = floorY + H / 2;
+  const zFront = sc.center[2] - 0.08, zBack = zFront + D, zMid = (zFront + zBack) / 2;
+  const g = new THREE.Group();
+  const mat = (color) => new THREE.MeshBasicMaterial({ color });
+  const addPlane = (w, h, color, pos, rx, ry) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat(color));
+    m.position.set(...pos); m.rotation.set(rx, ry, 0); g.add(m);
+  };
+  addPlane(W, D, 0x1c1f26, [0, floorY, zMid], -Math.PI / 2, 0);      // 床
+  addPlane(W, D, 0x161922, [0, ceilY, zMid], Math.PI / 2, 0);        // 天井
+  addPlane(W, H, 0x222733, [0, yMid, zFront], 0, 0);                 // 正面の壁
+  addPlane(W, H, 0x1e222d, [0, yMid, zBack], 0, Math.PI);            // 後ろの壁
+  addPlane(D, H, 0x262b38, [-W / 2, yMid, zMid], 0, Math.PI / 2);    // 左の壁
+  addPlane(D, H, 0x262b38, [W / 2, yMid, zMid], 0, -Math.PI / 2);    // 右の壁
+  // 大スクリーンの黒い枠
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(sc.width + 0.18, sc.height + 0.18, 0.04), mat(0x0c0e13));
+  frame.position.set(sc.center[0], sc.center[1], sc.center[2] - 0.05);
+  g.add(frame);
+  // 左右に机を4個（正面の通り道をあける）
+  const topGeo = new THREE.BoxGeometry(1.4, 0.05, 0.72), legGeo = new THREE.BoxGeometry(0.05, 0.7, 0.05);
+  const topMat = mat(0x3a322c), legMat = mat(0x1f232b);
+  for (const [dx, dz] of [[-2.35, -3.7], [2.35, -3.7], [-2.35, -1.2], [2.35, -1.2]]) {
+    const desk = new THREE.Group();
+    const top = new THREE.Mesh(topGeo, topMat); top.position.y = floorY + 0.725; desk.add(top);
+    for (const [lx, lz] of [[-0.64, -0.3], [0.64, -0.3], [-0.64, 0.3], [0.64, 0.3]]) {
+      const leg = new THREE.Mesh(legGeo, legMat); leg.position.set(lx, floorY + 0.35, lz); desk.add(leg);
+    }
+    desk.position.set(dx, 0, dz);
+    g.add(desk);
+  }
+  return g;
+}
+
+// 最初にフィナーレに入るときに一度だけ作る
+function ensureFinale() {
+  if (finale.built) return;
+  finale.built = true;
+  const sc = finaleScreenCfg();
+  const root = finale.root = new THREE.Group();
+  root.visible = false;
+  pres.root.add(root);
+  const mock = finale.mock = buildFinaleMockRoom(sc);
+  root.add(mock);
+  trackFinaleMats(mock);
+  // スクリーンの絵と淡い光（仮の部屋でもGLBでも同じ場所に置く）
+  const screenGroup = finale.screen = new THREE.Group();
+  screenGroup.position.set(...sc.center);
+  const glow = new THREE.Mesh(
+    new THREE.PlaneGeometry(sc.width * 1.45, sc.height * 1.65),
+    new THREE.MeshBasicMaterial({ map: makeFinaleGlowTexture(), transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  glow.position.z = -0.02; glow.renderOrder = 1;
+  screenGroup.add(glow);
+  const pic = new THREE.Mesh(
+    new THREE.PlaneGeometry(sc.width, sc.height),
+    new THREE.MeshBasicMaterial({ map: makeFinaleScreenTexture() })
+  );
+  screenGroup.add(pic);
+  root.add(screenGroup);
+  trackFinaleMats(screenGroup);
+  // 暗転用の黒い球（カメラを中心に置く）
+  const fade = finale.fade = new THREE.Mesh(
+    new THREE.SphereGeometry(2, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false })
+  );
+  fade.renderOrder = 999;
+  fade.frustumCulled = false;
+  fade.visible = false;
+  scene.add(fade);
+  // room.url があればGLBを読み込んで仮の部屋の代わりに出す（失敗したら仮の部屋のまま）
+  const cfg = FINALE_SCENE.room;
+  if (cfg && cfg.url) {
+    loadRetry(cfg.url).then(g => {
+      const obj = finale.glb = g.scene;
+      if (Array.isArray(cfg.scale)) obj.scale.set(...cfg.scale);
+      else if (typeof cfg.scale === 'number') obj.scale.setScalar(cfg.scale);
+      if (Array.isArray(cfg.position)) obj.position.set(...cfg.position);
+      if (typeof cfg.rotationY === 'number') obj.rotation.y = cfg.rotationY;
+      root.add(obj);
+      trackFinaleMats(obj);
+      mock.visible = false;
+      finale.lastAlpha = -1;
+    }).catch(e => { console.warn('フィナーレの部屋を読み込めません（仮の部屋を使います）', e); });
+  }
+}
+
+function applyFinaleOpacity(alpha) {
+  if (Math.abs(alpha - finale.lastAlpha) < 0.001) return;
+  finale.lastAlpha = alpha;
+  const fading = alpha < 0.999;
+  for (const x of finale.mats) {
+    const m = x.mat, tr = x.baseTransparent || fading;
+    if (m.transparent !== tr) { m.transparent = tr; m.needsUpdate = true; }
+    m.opacity = x.baseOpacity * alpha;
+  }
+}
+
+function hideFinale() {
+  ui.cam.style.transition = '';
+  if (!finale.built) return;
+  finale.root.visible = false;
+  finale.fade.visible = false;
+  finale.fade.material.opacity = 0;
+  finale.lastAlpha = -1;
+}
+
+// スクリーンに近づく目標の距離（m）
+function finaleStopDist(sc) {
+  if (renderer.xr.isPresenting) return FINALE_SCENE.xrDist;
+  const tanV = Math.tan(camera.fov * DEG / 2);
+  const aspect = Math.max(0.2, camera.aspect || 1);
+  const dH = sc.height / (2 * tanV * FINALE_SCENE.fill);
+  const dW = sc.width / (2 * tanV * aspect * FINALE_SCENE.fill);
+  const d = aspect < 1 ? Math.min(dW, sc.height / (2 * tanV * 0.5)) : Math.min(dH, dW);
+  return Math.max(FINALE_SCENE.minDist, d);
+}
+
+function updateFinale() {
+  if (pres.step !== ST.FINALE) {
+    if (finale.built) { finale.root.visible = false; finale.fade.visible = false; }
+    return;
+  }
+  ensureFinale();
+  const S = FINALE_SCENE.sec, sc = finaleScreenCfg();
+  const rawT = Number.isFinite(pres.stepAt) ? (Date.now() - pres.stepAt) / 1000 : 0;
+  const T = Math.max(0, Number.isFinite(rawT) ? rawT : 0);
+  // open の間に、カメラ映像を消しながら部屋が見えてくる
+  const openK = S.open > 0 ? smooth(0, S.open, T) : 1;
+  ui.cam.style.transition = 'none';
+  ui.cam.style.opacity = String(1 + (FINALE_SCENE.dim - 1) * openK);
+  finale.root.visible = openK > 0.001;
+  applyFinaleOpacity(openK);
+  // moveFrom〜moveTo で、部屋全体を手前へ動かしてスクリーンに近づく
+  const moveK = smooth(S.moveFrom, S.moveTo, T);
+  const stopDist = finaleStopDist(sc);
+  const [cx, cy, cz] = sc.center;
+  finale.root.position.set(-cx * moveK, -cy * moveK, (-stopDist - cz) * moveK);
+  // darkFrom〜darkTo で黒い球を不透明にして暗転する
+  const darkK = smooth(S.darkFrom, S.darkTo, T);
+  camera.getWorldPosition(finale.fade.position);
+  finale.fade.visible = darkK > 0.001;
+  finale.fade.material.opacity = darkK;
 }
 
 // ===== 「ARとは」の段階のAR・VRの文字（空間に浮かべる板）=====
@@ -4374,6 +4557,7 @@ function realign() {
   const L = sync.last; if (!L || L.step !== pres.step || clock.off == null || L.clk == null) return;
   if (L.step === ST.TITLE) { const e = elapsedOf(L, true); if (ts.active && Math.abs(titleTime() - e) > 0.12) { startTitleScene(e); if (bgm.src) playBgm(e); } }
   else if (L.step === ST.BOSS) applyBossCode(L.hat, L.stepAt, lateOf(L, true));
+  else if (L.step === ST.FINALE) pres.stepAt = Date.now() - elapsedOf(L, true) * 1000;
 }
 
 // 合図を受け取ったとき、その段階が始まってから何秒たっているかを求める
