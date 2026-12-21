@@ -1424,6 +1424,8 @@ const BOSS_SCENE = {
   hurryMax: 4,           // その威力の上限（何倍か）
   hpSendSec: 0.8,        // 発表者が、減った体力を配る間隔（秒）
   hitSendSec: 1.2,       // 参加者が、命中の数を送る間隔（秒）
+  hitsRetrySec: 2,       // 命中の中継が切れたとき、つなぎ直す最初の待ち時間（秒）
+  hitsRetryMaxSec: 15,   // 命中の中継をつなぎ直す待ち時間の上限（秒）
   maxRate: 3,            // 1台から数える命中の数の上限（1秒あたり。いたずら対策）
   // 置く場所。scale：大きさ（1で身長3m）、distance：正面の何m先、y：足もとの高さ（目の高さから m）。前に立つ人の頭の少し上に浮かべる
   place: { scale: 1.1, distance: 9, y: -0.3 },
@@ -1460,7 +1462,7 @@ const BOSS_SCENE = {
 const BOSS_FX = { beam: 'models/mdl_fx_beam_v01.glb', charge: 'models/mdl_fx_charge_v01.glb',
   orb: 'models/mdl_fx_orb_v01.glb', bolt: 'models/mdl_fx_lightning_v01.glb', arc: 'models/mdl_fx_lightning_arc_v01.glb' };
 const boss = { on: false, p: 0, at: 0, hp: 1, shownHp: 1, models: {}, loading: {}, cur: null, fx: {}, atk: null, done: -1, id: 0, players: {}, myHits: 0, sentHits: -1, sentAt: 0, hpSentAt: 0, hpSent: 1,
-  me: '', es: null, relayHits: null, hitAt: 0, won: 0, banner: null, marks: {}, botAt: 0, hudY: 70, hudAt: 0 };
+  me: '', es: null, esRetry: null, esWait: BOSS_SCENE.hitsRetrySec, relayHits: null, hitAt: 0, won: 0, banner: null, marks: {}, botAt: 0, hudY: 70, hudAt: 0 };
 for (let i = 0; i < 10; i++) boss.me += 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)];   // この端末の番号（毎回でたらめに決める。個人の情報は入らない）
 
 const bossPhase = () => BOSS_SCENE.phases[boss.p];
@@ -1555,7 +1557,9 @@ function preloadBosses() { Object.keys(BOSS_SCENE.bosses).forEach(loadBoss); Obj
 
 // ----- 場面の進行 -----
 function startBoss() {
-  Object.assign(boss, { on: true, p: 0, at: performance.now(), hp: 1, shownHp: 1, id: pres.stepAt, players: {}, myHits: 0, sentHits: -1, hpSent: 1, won: 0, marks: {}, done: -1, relayHits: null });
+  clearTimeout(boss.esRetry);
+  if (boss.es) { boss.es.close(); boss.es = null; }
+  Object.assign(boss, { on: true, p: 0, at: performance.now(), hp: 1, shownHp: 1, id: pres.stepAt, players: {}, myHits: 0, sentHits: -1, hpSent: 1, won: 0, marks: {}, done: -1, relayHits: null, esRetry: null, esWait: BOSS_SCENE.hitsRetrySec });
   preloadBosses(); if (!PARAM_AUDIENCE) hitsSubscribe();
   enterBossPhase(0, 0);
 }
@@ -1563,6 +1567,7 @@ function stopBoss() {
   boss.on = false; clearBossAttack(); stopBgm();
   for (const m of Object.values(boss.models)) m.root.visible = false;
   if (boss.pillar) boss.pillar.visible = false;
+  clearTimeout(boss.esRetry); boss.esRetry = null; boss.esWait = BOSS_SCENE.hitsRetrySec;
   if (boss.es) { boss.es.close(); boss.es = null; }
   boss.cur = null; boss.banner = null;
 }
@@ -1622,15 +1627,30 @@ function takeHits(id, d) {
   if (add > 0) { bossDamage(add); bossHitFx(Math.min(3, add)); }
 }
 function hitsSubscribe() {
-  if (!RELAY_DB_URL || boss.es) return;
+  if (!RELAY_DB_URL || !boss.on || PARAM_AUDIENCE || boss.es) return;
+  clearTimeout(boss.esRetry); boss.esRetry = null;
   const es = boss.es = new EventSource(hitsUrl());
   const got = (ev) => {
+    if (es !== boss.es) return;
     let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
     if (!d || !d.data) return;
     const k = d.path.split('/')[1];
     if (k) takeHits(k, d.data); else for (const id in d.data) takeHits(id, d.data[id]);
   };
-  es.addEventListener('put', got); es.addEventListener('patch', got); es.onopen = () => { boss.relayHits = true; }; es.onerror = () => { if (es.readyState === 2) boss.relayHits = false; };
+  // 完全に切れたら閉じてやり直す（待ち時間は倍ずつ延ばし、つながったら最初に戻す）
+  const again = () => {
+    if (es !== boss.es) return;
+    es.close(); boss.es = null; boss.relayHits = false;
+    if (!boss.on) return;
+    const wait = boss.esWait;
+    boss.esWait = Math.min(BOSS_SCENE.hitsRetryMaxSec, wait * 2);
+    clearTimeout(boss.esRetry);
+    boss.esRetry = setTimeout(() => { boss.esRetry = null; hitsSubscribe(); }, wait * 1000);
+  };
+  es.addEventListener('put', got); es.addEventListener('patch', got);
+  es.addEventListener('cancel', again); es.addEventListener('auth_revoked', again);
+  es.onopen = () => { if (es !== boss.es) return; boss.relayHits = true; boss.esWait = BOSS_SCENE.hitsRetrySec; };
+  es.onerror = () => { if (es !== boss.es) return; if (es.readyState === 2) again(); };
 }
 const bossCrew = () => Math.max(1, Object.keys(boss.players).length);   // 参加している人数
 function bossDamage(hits) {
