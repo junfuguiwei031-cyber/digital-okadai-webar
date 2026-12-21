@@ -176,7 +176,7 @@ const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmar
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-21-ag1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-21-ag2';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -674,7 +674,7 @@ const GESTURES = {
   Victory: { emoji: '✌️', label: 'チョキ：帽子をかぶせる', perPerson: true },
   Closed_Fist: { emoji: '✊', label: 'グー（1.5秒）：帽子を外す', perPerson: true },
   Thumb_Up: { emoji: '👍', label: 'グッド：最寄りの案内を表示', run: () => {
-    if (state.mode === 'present') { presBurst(pres.title.obj.getWorldPosition(new THREE.Vector3()), 120); return; }
+    if (state.mode === 'present') return;
     const near = [...state.spots].sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9))[0];
     if (near) { bounce(near); showInfo(near); }
   } }
@@ -1395,7 +1395,7 @@ function updateFire(now) {
       dropBall(b); fire.balls.splice(i, 1);
       if (inBoss) { bossTakeBall(b, to); continue; }
       sfx('hit');
-      fire.hits++; fire.swingV -= 9; presBurst(to, fireLow() ? 30 : 70);
+      fire.hits++; fire.swingV -= 9; fxPlay('hit', to, 1, b.gold ? 'gold' : 'blue');
       const q = toScreen(to, M.target.radius); if (q) { burstSparks(q.x, q.y, b.gold); floatText(q.x, q.y - q.px * 1.3, `命中！ ${fire.hits}`, b.gold ? '#ffe27a' : '#a9dcff'); }
       continue;
     }
@@ -1445,7 +1445,7 @@ const BOSS_SCENE = {
   // 置く場所。scale：大きさ（1で身長3m）、distance：正面の何m先、y：足もとの高さ（目の高さから m）。前に立つ人の頭の少し上に浮かべる
   place: { scale: 1.1, distance: 9, y: -0.3 },
   mirror: { x: 0.77, foot: 0.86, height: 0.62, turn: -16 },   // 鏡の画面（Surface）での場所と高さ（画面の何倍か）、turn：人のいる方への傾き（度）
-  dim: { fight: 0.8, dark: 0.34, heaven: 0.6, win: 1 },     // カメラ映像の明るさ（登場シーンでは暗くする）
+  dim: { fight: 0.8, dark: 0.34, heaven: 0.6, win: 0.55 },     // カメラ映像の明るさ（登場シーンでは暗くする）
   guardAfter: 0.24,      // 攻撃が届いてからこの秒数までに盾が出れば、防げたことにする（認識の遅れの分）
   // 場面。sec：長さ（秒）。戦いの場面は、体力がなくなるまで続く
   phases: [
@@ -1474,15 +1474,24 @@ const BOSS_SCENE = {
 };
 // 桃・Shadowが倒れる爆発の設定（t は場面の秒数。すべて固定の並びから計算する）
 const MOMO_BOOM = {
+  sheet: { url: 'models/fx/explosion.webp', cols: 5, rows: 5 },
   pops: [
-    { at: 0.3, x: -0.55, dy: 0.35, z: 0.65 },
-    { at: 0.7, x: 0.55, dy: -0.35, z: 0.7 },
-    { at: 1.1, x: -0.1, dy: 0.15, z: 0.75 },
+    { at: 0.3, x: -0.55, dy: 0.35, z: 0.65, rot: 0.35, flip: 0 },
+    { at: 0.7, x: 0.55, dy: -0.35, z: 0.7, rot: 2.4, flip: 1 },
+    { at: 1.1, x: -0.1, dy: 0.15, z: 0.75, rot: 4.5, flip: 0 },
   ],
-  popDur: 0.55, popSparks: 4, popSparksLow: 2,
+  popDur: 0.6, popSize: 1.75, popEndFrame: 14, popFadeFrom: 0.65, popSparks: 4, popSparksLow: 2,
   boomAt: 1.7, endAt: 4.2, hideAt: 1.95, maxWhite: 0.8,
   bannerAt: 1.9, bannerMs: 2600,
-  cores: 5, coresLow: 3, sparks: 28, sparksLow: 12, smokes: 16, smokesLow: 7,
+  puffs: [
+    { delay: 0, dur: 2.2, size: 5.2, x: 0, dy: 0.05, z: 0.55, rot: 0.1, flip: 0 },
+    { delay: 0.12, dur: 2.05, size: 3.6, x: -0.95, dy: 0.28, z: 0.44, rot: 1.9, flip: 1 },
+    { delay: 0.22, dur: 1.95, size: 3.3, x: 0.9, dy: -0.22, z: 0.66, rot: 4.1, flip: 1 },
+  ],
+  puffsLow: 2, puffCurve: 0.58, puffFadeFrom: 0.85,
+  flashDur: 0.25, flashSize0: 2.2, flashSize1: 5.4, flashAlpha: 0.95,
+  ring: { dur: 0.5, max: 7.2, alpha: 0.42 },
+  cores: 5, coresLow: 3, sparks: 18, sparksLow: 8,
 };
 // 攻撃と演出の3D（CC0。3DAssets.dev）。色は使うときに塗り替える
 // 斬撃だけは、モデルではなく光の刃を計算で描く（厚みのある模型より、飛ぶ斬撃らしく見えるため）
@@ -1497,6 +1506,7 @@ const bossTime = () => (performance.now() - boss.at) / 1000;   // 今の場面�
 
 // ----- 読み込み -----
 function loadBoss(id) {
+  if (id === 'momo') makeMomoExplosion();
   return boss.loading[id] = boss.loading[id] || loadRetry(BOSS_SCENE.bosses[id].url).then(g => {
     const root = new THREE.Group(), mats = []; root.add(g.scene); root.visible = false; scene.add(root);
     g.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.material.envMap = roomEnvMap(); o.material.envMapIntensity = 0.9; mats.push(o.material); } });
@@ -1579,28 +1589,96 @@ function makePillar() {
   m.frustumCulled = false; m.renderOrder = 4; m.visible = false; scene.add(m); return m;
 }
 function bossGlow(color, size) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); s.scale.setScalar(size); s.renderOrder = 5; return s; }
-// 衝撃波の輪の画像（1回だけ作って使い回す）
+// 衝撃波の輪の画像（細く淡い輪。1回だけ作って使い回す）
 let ringTex = null;
 function ringTexture() {
   if (ringTex) return ringTex;
   const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-  const c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 72, 128, 128, 128);
-  g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.55, 'rgba(255,236,180,0.2)');
-  g.addColorStop(0.76, 'rgba(255,255,255,1)'); g.addColorStop(0.9, 'rgba(255,180,90,0.45)');
-  g.addColorStop(1, 'rgba(255,120,40,0)');
+  const c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 102, 128, 128, 128);
+  g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.52, 'rgba(255,240,200,0.12)');
+  g.addColorStop(0.72, 'rgba(255,255,255,0.85)'); g.addColorStop(0.86, 'rgba(255,205,130,0.22)');
+  g.addColorStop(1, 'rgba(255,160,80,0)');
   c.fillStyle = g; c.fillRect(0, 0, 256, 256);
   return ringTex = new THREE.CanvasTexture(cv);
 }
 const BOOM_RED = new THREE.Color('#ff5030'), BOOM_WHITE = new THREE.Color('#fff0dd'), BOOM_LOOK_COL = new THREE.Color();
 const BOOM_CORE_A = new THREE.Color('#fff8e6'), BOOM_CORE_B = new THREE.Color('#ff7a1c'), BOOM_CORE_C = new THREE.Color('#b81d08'), BOOM_CORE_COL = new THREE.Color();
+// 爆発の連続画像（5×5コマ）をカメラ向きの板でなめらかに切り替えるシェーダー
+const BOOM_SHEET_VERT = `
+  uniform float uRot, uFlipX; varying vec2 vUv;
+  void main() {
+    vUv = vec2(mix(uv.x, 1.0 - uv.x, uFlipX), uv.y);
+    vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    vec2 sc = vec2(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz));
+    float c = cos(uRot), s = sin(uRot);
+    mv.xy += vec2(c * position.x - s * position.y, s * position.x + c * position.y) * sc;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const BOOM_SHEET_FRAG = `
+  uniform sampler2D uMap; uniform vec2 uGrid; uniform float uFrame0, uFrame1, uBlend, uAlpha;
+  varying vec2 vUv;
+  vec2 cellUv(vec2 uv, float idx) {
+    float row = floor((idx + 0.5) / uGrid.x);
+    float col = floor(idx + 0.5) - row * uGrid.x;
+    vec2 q = clamp(uv, 0.003, 0.997);
+    return vec2((col + q.x) / uGrid.x, (uGrid.y - 1.0 - row + q.y) / uGrid.y);
+  }
+  void main() {
+    vec4 c0 = texture2D(uMap, cellUv(vUv, uFrame0));
+    vec4 c1 = texture2D(uMap, cellUv(vUv, uFrame1));
+    vec4 pm = mix(vec4(c0.rgb * c0.a, c0.a), vec4(c1.rgb * c1.a, c1.a), uBlend);
+    float a = pm.a * uAlpha;
+    if (a < 0.002) discard;
+    gl_FragColor = vec4(pm.rgb / max(pm.a, 0.0001), a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`;
+let boomSheet = null;
 // 桃・Shadowの爆発（1回だけ作って使い回す）
 function makeMomoExplosion() {
+  if (boss.boom) return boss.boom;
   const C = MOMO_BOOM, rnd = seeded(101), root = new THREE.Group();
   root.visible = false; scene.add(root);
-  const addSp = (map, color, order, smoke = false) => {
+  if (!boomSheet) {
+    const st = boomSheet = { tex: null, ready: false, failed: false };
+    const tex = new THREE.TextureLoader().load(
+      C.sheet.url,
+      () => { st.ready = true; try { renderer.initTexture(tex); } catch (e) { /* 描画時に転送される */ } },
+      undefined,
+      () => { st.failed = true; }
+    );
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = true;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    st.tex = tex;
+  }
+  const quadGeo = new THREE.PlaneGeometry(1, 1), grid = new THREE.Vector2(C.sheet.cols, C.sheet.rows);
+  const addSheet = (rot, flip, order) => {
+    const m = new THREE.Mesh(quadGeo, new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: boomSheet.tex }, uGrid: { value: grid },
+        uFrame0: { value: 0 }, uFrame1: { value: 0 }, uBlend: { value: 0 }, uAlpha: { value: 0 },
+        uRot: { value: rot }, uFlipX: { value: flip ? 1 : 0 },
+      },
+      vertexShader: BOOM_SHEET_VERT, fragmentShader: BOOM_SHEET_FRAG,
+      transparent: true, depthWrite: false, blending: THREE.NormalBlending, toneMapped: true,
+    }));
+    m.frustumCulled = false; m.renderOrder = order; m.visible = false; root.add(m); return m;
+  };
+  // 火の粉用の小さく鋭い光の点
+  const sparkCv = document.createElement('canvas'); sparkCv.width = sparkCv.height = 64;
+  const sc = sparkCv.getContext('2d'), sg = sc.createRadialGradient(32, 32, 0, 32, 32, 32);
+  sg.addColorStop(0, 'rgba(255,255,255,1)'); sg.addColorStop(0.22, 'rgba(255,248,215,0.92)');
+  sg.addColorStop(0.48, 'rgba(255,180,80,0.22)'); sg.addColorStop(1, 'rgba(255,100,20,0)');
+  sc.fillStyle = sg; sc.fillRect(0, 0, 64, 64);
+  const sparkTex = new THREE.CanvasTexture(sparkCv);
+  const addSp = (map, color, order) => {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({
-      map, color, transparent: true, depthWrite: false, opacity: 0,
-      blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending,
+      map, color, transparent: true, depthWrite: false, opacity: 0, blending: THREE.AdditiveBlending,
     }));
     s.frustumCulled = false; s.renderOrder = order; s.visible = false; root.add(s); return s;
   };
@@ -1608,33 +1686,27 @@ function makeMomoExplosion() {
   const pops = C.pops.map(p => {
     const bits = [];
     for (let i = 0; i < C.popSparks; i++) {
-      const a = rnd() * Math.PI * 2, elev = (rnd() - 0.3) * 1.1, sp = 1.4 + rnd() * 1.6;
-      bits.push({ s: addSp(glow, i % 2 ? '#ffe599' : '#ff8c3a', 8), dx: Math.cos(a) * Math.cos(elev) * sp, dy: Math.sin(elev) * sp + 0.6, dz: Math.sin(a) * Math.cos(elev) * sp * 0.6, sz: 0.22 + rnd() * 0.16 });
+      const a = rnd() * Math.PI * 2, elev = (rnd() - 0.3) * 1.1, sp = 1.6 + rnd() * 1.8;
+      bits.push({ s: addSp(sparkTex, i % 2 ? '#fff0b8' : '#ff943a', 8), dx: Math.cos(a) * Math.cos(elev) * sp, dy: Math.sin(elev) * sp + 0.6, dz: Math.sin(a) * Math.cos(elev) * sp * 0.6, sz: 0.09 + rnd() * 0.09 });
     }
-    return { ...p, flash: addSp(glow, '#fff7dc', 8), fire: addSp(glow, '#ff6a22', 7), bits };
+    return { ...p, sheet: addSheet(p.rot, p.flip, 7), flash: addSp(glow, '#fff7dc', 8), fire: addSp(glow, '#ff6a22', 7), bits };
   });
+  const puffs = C.puffs.map(p => ({ ...p, m: addSheet(p.rot, p.flip, 6) }));
+  const flash = addSp(glow, '#fff6dc', 8);
+  // 画像が読めないときの代わり（光の玉）
   const cores = [];
   for (let i = 0; i < C.cores; i++) {
     const a = i ? (i - 1) * Math.PI * 2 / (C.cores - 1) + 0.4 : 0, r = i ? 0.55 + rnd() * 0.45 : 0;
     cores.push({ s: addSp(glow, '#fff4d6', 6), ox: Math.cos(a) * r, oy: i ? (rnd() - 0.3) * 0.65 : 0, oz: i ? 0.15 + rnd() * 0.25 : 0.35, base: i ? 3.2 + rnd() * 1.0 : 5.4, dur: i ? 1.25 + rnd() * 0.45 : 1.45, delay: i ? 0.03 + rnd() * 0.08 : 0 });
   }
-  const rings = [
-    { s: addSp(ring, '#fff2c8', 7), delay: 0, dur: 0.95, max: 9.2, alpha: 0.95 },
-    { s: addSp(ring, '#ff8038', 7), delay: 0.08, dur: 1.25, max: 7.6, alpha: 0.72 },
-  ];
-  const sparkCols = ['#fff5cc', '#ffd15c', '#ff8c2b', '#ff5226'];
+  const ringSp = addSp(ring, '#fff2c8', 7);
+  const sparkCols = ['#fffbe0', '#ffd86b', '#ff9430', '#ff5a26'];
   const sparks = [];
   for (let i = 0; i < C.sparks; i++) {
-    const a = rnd() * Math.PI * 2, u = rnd() * 1.7 - 0.65, c = Math.sqrt(Math.max(0.05, 1 - Math.min(0.95, u * u))), sp = 2.8 + rnd() * 4.0;
-    sparks.push({ s: addSp(glow, sparkCols[i % sparkCols.length], 8), vx: Math.cos(a) * c * sp, vy: u * sp + 1.0, vz: Math.sin(a) * c * sp * 0.7, sz: 0.2 + rnd() * 0.24, drag: 1.4 + rnd() * 0.9, grav: 1.4 + rnd() * 1.0, dur: 1.15 + rnd() * 1.05 });
+    const a = rnd() * Math.PI * 2, u = rnd() * 1.7 - 0.65, c = Math.sqrt(Math.max(0.05, 1 - Math.min(0.95, u * u))), sp = 3.2 + rnd() * 4.2;
+    sparks.push({ s: addSp(sparkTex, sparkCols[i % sparkCols.length], 8), vx: Math.cos(a) * c * sp, vy: u * sp + 1.0, vz: Math.sin(a) * c * sp * 0.7, sz: 0.08 + rnd() * 0.1, drag: 1.5 + rnd() * 0.9, grav: 1.5 + rnd() * 1.0, dur: 0.95 + rnd() * 0.9 });
   }
-  const smokeCols = ['#2f2f35', '#3c3c44', '#484852'];
-  const smokes = [];
-  for (let i = 0; i < C.smokes; i++) {
-    const a = rnd() * Math.PI * 2, r = 0.25 + rnd() * 1.25, up = 0.8 + rnd() * 1.1;
-    smokes.push({ s: addSp(glow, smokeCols[i % smokeCols.length], 5, true), dx: Math.cos(a) * r, dy: (rnd() - 0.3) * 0.7, dz: Math.sin(a) * r * 0.6, up, sz0: 1.3 + rnd() * 0.6, sz1: 3.1 + rnd() * 1.3, delay: 0.06 + rnd() * 0.18, dur: 1.85 + rnd() * 0.4, alpha: 0.52 + rnd() * 0.2 });
-  }
-  return boss.boom = { root, pops, cores, rings, sparks, smokes };
+  return boss.boom = { root, pops, puffs, flash, cores, ring: ringSp, sparks };
 }
 function hideMomoExplosion() { if (boss.boom) boss.boom.root.visible = false; }
 function updateMomoExplosion(m, B, t) {
@@ -1643,10 +1715,19 @@ function updateMomoExplosion(m, B, t) {
   // 毎コマ、ボスの足もとと胸の高さ・大きさに合わせる（鏡の画面でも合うように）
   E.root.visible = true; E.root.position.copy(m.root.position); E.root.rotation.copy(m.root.rotation); E.root.scale.setScalar(m.root.scale.x);
   const cy = 3 * B.chest, popLimit = low ? C.popSparksLow : C.popSparks;
+  const sheetOk = !!(boomSheet && boomSheet.ready), lastFrame = C.sheet.cols * C.sheet.rows - 1;
+  const setSheet = (mesh, frame, alpha) => {
+    const f = Math.max(0, Math.min(lastFrame, frame)), f0 = Math.floor(f), u = mesh.material.uniforms;
+    u.uFrame0.value = f0; u.uFrame1.value = Math.min(lastFrame, f0 + 1); u.uBlend.value = f - f0; u.uAlpha.value = alpha;
+  };
   for (const p of E.pops) {
     const q = (t - p.at) / C.popDur, on = q >= 0 && q < 1, py = Math.max(0.2, cy + p.dy);
-    p.flash.visible = p.fire.visible = on;
-    if (on) {
+    p.sheet.visible = on && sheetOk;
+    p.flash.visible = p.fire.visible = on && !sheetOk;
+    if (on && sheetOk) {
+      p.sheet.position.set(p.x, py, p.z); p.sheet.scale.setScalar(C.popSize);
+      setSheet(p.sheet, q * C.popEndFrame, 1 - smooth(C.popFadeFrom, 1, q));
+    } else if (on) {
       const k = 1 - Math.pow(1 - q, 3);
       p.flash.position.set(p.x, py, p.z + 0.05); p.flash.scale.setScalar(0.4 + 1.3 * k); p.flash.material.opacity = Math.pow(1 - q, 1.8);
       p.fire.position.set(p.x, py + 0.22 * q, p.z); p.fire.scale.setScalar(0.5 + 1.8 * k); p.fire.material.opacity = Math.sin(Math.PI * Math.min(1, q * 1.15)) * (1 - q * 0.6);
@@ -1658,9 +1739,22 @@ function updateMomoExplosion(m, B, t) {
     });
   }
   const e = t - C.boomAt, bigOn = e >= 0 && t < C.endAt;
-  const coreLimit = low ? C.coresLow : C.cores, sparkLimit = low ? C.sparksLow : C.sparks, smokeLimit = low ? C.smokesLow : C.smokes;
+  const puffLimit = low ? C.puffsLow : C.puffs.length, coreLimit = low ? C.coresLow : C.cores, sparkLimit = low ? C.sparksLow : C.sparks;
+  E.puffs.forEach((p, i) => {
+    const dt = e - p.delay, q = dt / p.dur, ok = bigOn && sheetOk && i < puffLimit && q >= 0 && q < 1;
+    p.m.visible = ok; if (!ok) return;
+    p.m.position.set(p.x, Math.max(0.25, cy + p.dy + 0.2 * q), p.z); p.m.scale.setScalar(p.size);
+    setSheet(p.m, Math.pow(q, C.puffCurve) * lastFrame, 1 - smooth(C.puffFadeFrom, 1, q));
+  });
+  const fq = e / C.flashDur, flashOn = bigOn && sheetOk && fq >= 0 && fq < 1;
+  E.flash.visible = flashOn;
+  if (flashOn) {
+    E.flash.position.set(0, cy, 0.72);
+    E.flash.scale.setScalar(C.flashSize0 + (C.flashSize1 - C.flashSize0) * (1 - Math.pow(1 - fq, 3)));
+    E.flash.material.opacity = C.flashAlpha * Math.pow(1 - fq, 2);
+  }
   E.cores.forEach((c, i) => {
-    const dt = e - c.delay, q = dt / c.dur, ok = bigOn && i < coreLimit && q >= 0 && q < 1;
+    const dt = e - c.delay, q = dt / c.dur, ok = bigOn && !sheetOk && i < coreLimit && q >= 0 && q < 1;
     c.s.visible = ok; if (!ok) return;
     const grow = 1 - Math.pow(1 - Math.min(1, q * 2.6), 3);
     c.s.position.set(c.ox * (0.4 + 1.2 * q), Math.max(0.25, cy + c.oy * (0.4 + 1.1 * q) + 0.45 * q), 0.25 + c.oz);
@@ -1668,11 +1762,11 @@ function updateMomoExplosion(m, B, t) {
     BOOM_CORE_COL.copy(q < 0.35 ? BOOM_CORE_A : BOOM_CORE_B).lerp(q < 0.35 ? BOOM_CORE_B : BOOM_CORE_C, q < 0.35 ? q / 0.35 : (q - 0.35) / 0.65);
     c.s.material.color.copy(BOOM_CORE_COL); c.s.material.opacity = Math.min(1, q * 10) * Math.pow(1 - q, 1.45);
   });
-  for (const r of E.rings) {
-    const dt = e - r.delay, q = dt / r.dur, ok = bigOn && q >= 0 && q < 1;
-    r.s.visible = ok; if (!ok) continue;
-    r.s.position.set(0, cy, 0.55); r.s.scale.setScalar(0.6 + r.max * (1 - Math.pow(1 - q, 3)));
-    r.s.material.opacity = r.alpha * Math.pow(1 - q, 1.7);
+  const rq = e / C.ring.dur, ringOn = bigOn && rq >= 0 && rq < 1;
+  E.ring.visible = ringOn;
+  if (ringOn) {
+    E.ring.position.set(0, cy, 0.6); E.ring.scale.setScalar(0.6 + C.ring.max * (1 - Math.pow(1 - rq, 3)));
+    E.ring.material.opacity = C.ring.alpha * Math.pow(1 - rq, 1.8);
   }
   E.sparks.forEach((sp, i) => {
     const q = e / sp.dur, ok = bigOn && i < sparkLimit && q >= 0 && q < 1;
@@ -1680,14 +1774,6 @@ function updateMomoExplosion(m, B, t) {
     const f = (1 - Math.exp(-sp.drag * e)) / sp.drag;
     sp.s.position.set(sp.vx * f, Math.max(0.1, cy + sp.vy * f - 0.5 * sp.grav * e * e), 0.35 + sp.vz * f);
     sp.s.scale.setScalar(sp.sz * (1 - q * 0.55)); sp.s.material.opacity = Math.min(1, q * 12) * Math.pow(1 - q, 1.3);
-  });
-  E.smokes.forEach((sm, i) => {
-    const dt = e - sm.delay, q = dt / sm.dur, ok = bigOn && i < smokeLimit && q >= 0 && q < 1;
-    sm.s.visible = ok; if (!ok) return;
-    const spread = 1 - Math.pow(1 - q, 2.2);
-    sm.s.position.set(sm.dx * (0.3 + 1.35 * spread), Math.max(0.25, cy + sm.dy * spread + sm.up * q), 0.2 + sm.dz * spread);
-    sm.s.scale.setScalar(sm.sz0 + (sm.sz1 - sm.sz0) * spread);
-    sm.s.material.opacity = sm.alpha * Math.min(1, q * 6) * Math.pow(1 - q, 1.5);
   });
 }
 function fxOpacity(o, v) { o.traverse(m => { if (m.material) m.material.opacity = v; }); }
@@ -1850,7 +1936,7 @@ function bossHitFx(n) {
 // 村長が目覚める瞬間：1回だけ大きく光り、輪が広がる
 function bossBurst() {
   boss.burstAt = performance.now(); fire.flashColor = '#fff3c8'; fire.flashAt = performance.now(); sfx('burst');
-  const m = boss.cur || boss.models.sontyou; if (m) presBurst(m.root.localToWorld(new THREE.Vector3(0, 1.8, 0.3)), fireLow() ? 60 : 220);
+  const m = boss.cur || boss.models.sontyou; if (m) fxPlay('awake', m.root.localToWorld(new THREE.Vector3(0, 1.8, 0.3)), m.root.scale.x);
 }
 
 // 毎コマの更新
@@ -1869,7 +1955,12 @@ function updateBoss(dt) {
   boss.cur = m; if (boss.pillar) boss.pillar.visible = false; hideMomoExplosion();
   if (ph.id === 'win') {
     bossMark('win', 0.1, () => sfx('win'));
-    for (let i = 0; i < 5; i++) bossMark('conf' + i, 0.2 + i * 1.6, () => presBurst(camera.position.clone(), fireLow() ? 90 : 260, true));
+    FX_SCENE.firework.shots.forEach((fw, i) => bossMark('conf' + i, 0.2 + i * 1.6, () => {
+      const pos = vis.mirror
+        ? screenDir(window.innerWidth * fw.mx, window.innerHeight * fw.my).multiplyScalar(FX_SCENE.firework.mirrorDist).add(camera.position)
+        : pres.root.localToWorld(new THREE.Vector3(fw.x, fw.y, FX_SCENE.firework.z));
+      fxPlay('firework', pos, 1, fw);
+    }));
   }
   if (!m) return;
   m.root.visible = true; if (!m.placed) { m.placed = true; placeBoss(m, 0); }
@@ -1878,7 +1969,7 @@ function updateBoss(dt) {
     // 桃・Shadow：空から落ちてきて、ほえる（曲が大きくなる3.4秒に着地）
     const k = clamp01((t - 2.5) / 0.9); rise = 9 * (1 - k * k); m.root.visible = t > 2.5;
     if (t < 3.7) bossPlay(m, 'idle'); else if (t < 5.4) bossPlay(m, 'roar', t - 3.7); else bossPlay(m, 'idle');
-    bossMark('land', 3.4, () => { sfx('land'); fire.shakeAt = now; presBurst(m.root.position.clone(), fireLow() ? 40 : 120); });
+    bossMark('land', 3.4, () => { sfx('land'); fire.shakeAt = now; placeBoss(m, 0); fxPlay('land', m.root.position.clone(), m.root.scale.x); });
     bossMark('roar', 4.3, () => { sfx('roar'); fire.shakeAt = now; });
     bossMark('name', 3.6, () => showBossBanner(B.name, B.en || B.label, B.color, 2300));
   } else if (ph.id === 'in') {
@@ -1902,7 +1993,7 @@ function updateBoss(dt) {
     const k = clamp01((t - 2.7) / 4.1), up = clamp01((t - 1.2) / 1.2) * (1 - smooth(6.4, 7.6, t)); bossPlay(m, 'ascend', t);
     rise = 6.2 * k * k; white = 0.06 + 0.42 * smooth(2.4, 6, t); solid = 1 - smooth(5.2, 6.8, t); glow = 0.3 + 0.4 * up; m.root.visible = t < 6.9;
     const P = boss.pillar = boss.pillar || makePillar(); placeBoss(m, 0); P.position.copy(m.root.position); P.scale.setScalar(m.root.scale.x); P.visible = up > 0; P.material.uniforms.uA.value = 0.8 * up; P.material.uniforms.uT.value = t;
-    bossMark('down', 0.05, () => { sfx('hit'); presBurst(bossChest(), fireLow() ? 40 : 110); showBossBanner('勝負あり！', '', B.color, 2300); });
+    bossMark('down', 0.05, () => { sfx('hit'); fxPlay('farewell', bossChest(), m.root.scale.x); showBossBanner('勝負あり！', '', B.color, 2300); });
     bossMark('heaven', 1.2, () => sfx('ascend')); bossMark('name', 3, () => showBossBanner('天界へ帰っていく……', '', B.color, 3400));
     const q = up > 0.2 && Math.random() < (fireLow() ? 0.25 : 0.8) ? toScreen(P.localToWorld(new THREE.Vector3((Math.random() - 0.5) * 2, Math.random() * 3.4, 0)), 1) : null;
     if (q) magic.sparks.push({ x: q.x, y: q.y, vx: (Math.random() - 0.5) * 30, vy: -q.px * (1.6 + Math.random() * 1.6), life: 1.3, max: 1.3, size: 3 + Math.random() * 6, hue: 46, rot: Math.random() * 6 });
@@ -2637,7 +2728,7 @@ function burstSparks(x, y, gold, part = 1) {   // part：粒の数の割合
     const a = Math.random() * Math.PI * 2, sp = 120 + Math.random() * 420;
     magic.sparks.push({
       x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 100, life: 1 + Math.random() * 0.8, max: 1.8,
-      size: 4 + Math.random() * 8, hue: gold ? 40 + Math.random() * 20 : 200 + Math.random() * 80, rot: Math.random() * 6
+      size: 4 + Math.random() * 8, hue: gold ? 30 + Math.random() * 16 : 198 + Math.random() * 20, rot: Math.random() * 6
     });
   }
 }
@@ -2699,14 +2790,15 @@ function drawMagic(ctx) {
       ctx.lineTo(e.x + Math.cos(a) * R * 0.97, e.y + Math.sin(a) * R * 0.97); ctx.stroke();
     }
   }
-  // 飛び散る星・光
+  // 飛び散る火の粉：進む向きに伸びる光の筋（外側の色と、白い芯）
+  ctx.globalCompositeOperation = 'lighter'; ctx.shadowBlur = 0; ctx.lineCap = 'round';
   for (let i = magic.sparks.length - 1; i >= 0; i--) {
     const sp = magic.sparks[i];
     sp.life -= dt; if (sp.life <= 0) { magic.sparks.splice(i, 1); continue; }
     sp.vy += 260 * dt; sp.vx *= 0.98; sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.rot += dt * 4;
-    ctx.globalAlpha = Math.min(1, sp.life / 0.6);
-    ctx.fillStyle = `hsl(${sp.hue}, 95%, 65%)`; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10;
-    drawStar(ctx, sp.x, sp.y, sp.size, sp.rot);
+    const k = Math.min(1, sp.life / 0.6), v = Math.hypot(sp.vx, sp.vy) || 1, len = Math.min(sp.size * 3.2, v * 0.05) / v, w = sp.size * 0.42 * (0.4 + 0.6 * k);
+    const line = (color, width, alpha, part) => { ctx.globalAlpha = alpha * k; ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); ctx.moveTo(sp.x, sp.y); ctx.lineTo(sp.x - sp.vx * len * part, sp.y - sp.vy * len * part); ctx.stroke(); };
+    line(`hsl(${sp.hue}, 100%, 55%)`, w * 2.4, 0.28, 1); line(`hsl(${sp.hue}, 100%, 82%)`, w, 0.95, 0.7);
   }
   ctx.restore();
 }
@@ -3032,8 +3124,7 @@ const pres = {
   root: new THREE.Group(),
   step: 0, title: null,
   centered: false, startedAt: 0, dragLook: false, gotOrientation: false,
-  yaw: 0, pitch: 0,
-  particles: null
+  yaw: 0, pitch: 0
 };
 const PRES_STEPS = [
   { name: 'スタンバイ（カメラ映像のみ）' },
@@ -3567,16 +3658,7 @@ function buildPresentation() {
   pres.root.add(titleWrap);
   pres.title = { obj: titleWrap, mesh: title, appearAt: -1, visible: false, bounceStart: -10, phase: 0 };
   title.scale.setScalar(0.001);
-  // パーティクル
-  const N = 600;
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.07, vertexColors: true, transparent: true, depthWrite: false }));
-  pts.frustumCulled = false;
-  pres.root.add(pts);
-  pres.particles = { pts, geo, N, life: new Float32Array(N), vel: new Float32Array(N * 3), next: 0 };
-  for (let i = 0; i < N; i++) geo.attributes.position.array[i * 3 + 1] = -9999;
+  buildFx();
   buildArVrLabels();
   buildVr();
   buildShowModels();
@@ -3800,7 +3882,7 @@ function updateShowModels(now) {
     const k = it.visible ? (now < it.appearAt ? 0 : easeOutBack((now - it.appearAt) / 0.7)) : Math.max(0, 1 - Math.max(0, now - it.appearAt) / 0.3);
     it.obj.visible = k > 0.001;
     it.obj.scale.setScalar(Math.max(0.001, k * it.size));
-    if (it.visible && !it.burstDone && now >= it.appearAt) { it.burstDone = true; it.bounceStart = now + 0.7; presBurst(it.obj.getWorldPosition(new THREE.Vector3()), 100); }
+    if (it.visible && !it.burstDone && now >= it.appearAt) { it.burstDone = true; it.bounceStart = now + 0.7; fxPlay(it === pres.mascot ? 'mascot' : 'campus', it.obj.getWorldPosition(new THREE.Vector3()), it.size); }
   }
   const m = pres.mascot, bt = now - m.bounceStart;
   m.holder.position.y = bt >= 0 && bt < 0.6 ? Math.sin(bt / 0.6 * Math.PI) * 0.18 : 0;   // 出たあとに1回はねる
@@ -3817,39 +3899,367 @@ function updateShowModels(now) {
   }
 }
 
-function presBurst(worldPos, count = 60, confetti = false) {
-  const P = pres.particles; if (!P) return;
-  const local = pres.root.worldToLocal(worldPos.clone());
-  const pos = P.geo.attributes.position.array, col = P.geo.attributes.color.array;
-  const c = new THREE.Color();
-  for (let k = 0; k < count; k++) {
-    const i = P.next; P.next = (P.next + 1) % P.N;
-    pos[i * 3] = local.x + (confetti ? (Math.random() - 0.5) * 8 : 0);
-    pos[i * 3 + 1] = local.y + (confetti ? 2.5 + Math.random() : 0);
-    pos[i * 3 + 2] = local.z + (confetti ? (Math.random() - 0.5) * 8 : 0);
-    const sp = confetti ? 0.3 : 2 + Math.random() * 2;
-    const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1);
-    P.vel[i * 3] = Math.sin(ph) * Math.cos(th) * sp;
-    P.vel[i * 3 + 1] = Math.cos(ph) * sp + (confetti ? -0.5 : 1);
-    P.vel[i * 3 + 2] = Math.sin(ph) * Math.sin(th) * sp;
-    P.life[i] = confetti ? 4 : 1.2 + Math.random() * 0.6;
-    c.setHSL(Math.random(), 0.85, 0.6);
-    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+// ===== 場面ごとの演出（画像スプライトと地面の輪を使い回す）=====
+const FX_SCENE = {
+  atlas: 'models/fx/particles.webp',
+  grid: 4,
+  maxSprites: 120,
+  maxRings: 8,
+  calmGlow: 0.5,
+  // タイル番号（左上から右へ 0〜15）
+  tile: {
+    smokeA: 0, smokeB: 1, smokeC: 2, dirt: 3, star: 4, starBig: 5, flare: 6, light: 7,
+    ring: 8, twirl: 9, electric: 10, scorch: 11, beam: 12, streak: 13, glint: 14, dot: 15,
+  },
+  land: { smokes: 16, dirts: 6, smokeColors: ['#cbb99d', '#a89f91', '#8c8984'], dirtColors: ['#8b7355', '#6b5b49'], ringColor: '#e6cfa8' },
+  awake: { streaks: 14, electrics: 3, colors: ['#ffd76a', '#ffbe3b', '#fffaf0'] },
+  farewell: { dots: 10, colors: ['#ffd76a', '#fff2b8'] },
+  firework: {
+    streaks: 26, z: -10, mirrorDist: 9,
+    shots: [
+      { x: -3.5, y: 3.2, mx: 0.22, my: 0.24, color: '#ffd466', core: '#fff6d6' },
+      { x: 2.8, y: 3.8, mx: 0.76, my: 0.18, color: '#f0f4ff', core: '#ffffff' },
+      { x: -1, y: 2.8, mx: 0.38, my: 0.28, color: '#ffb37a', core: '#fff0e0' },
+      { x: 3.8, y: 3.5, mx: 0.82, my: 0.22, color: '#93c5fd', core: '#e8f4ff' },
+      { x: 0.4, y: 4.0, mx: 0.54, my: 0.16, color: '#ffd466', core: '#fff6d6' },
+    ],
+  },
+  mascot: { smokes: 8, colors: ['#ffffff', '#f1f5f9'] },
+  campus: { beams: 8, ringColor: '#93c5fd', colors: ['#bfdbfe', '#7dd3fc'] },
+  hit: {
+    smokes: 2, dots: 6,
+    gold: { main: '#ffd466', pale: '#fff3c4', smoke: '#e2d5bf' },
+    blue: { main: '#60a5fa', pale: '#dbeafe', smoke: '#cbd5e1' },
+  },
+  vanish: { twirl: '#a78bfa', light: '#818cf8' },
+};
+const fxPool = { built: false, ready: false, tex: [], sprites: [], rings: [] };
+const FX_V0 = new THREE.Vector3(), FX_Q0 = new THREE.Quaternion();
+
+function buildFx() {
+  if (fxPool.built) return;
+  fxPool.built = true;
+  for (let i = 0; i < FX_SCENE.maxSprites; i++) {
+    const mat = new THREE.SpriteMaterial({ transparent: true, depthWrite: false, opacity: 0 });
+    const sp = new THREE.Sprite(mat);
+    sp.visible = false; sp.frustumCulled = false; sp.renderOrder = 8;
+    scene.add(sp);
+    fxPool.sprites.push({
+      sp, mat, active: false, delay: 0, age: 0, life: 1,
+      pos: new THREE.Vector3(), vel: new THREE.Vector3(),
+      drag: 0, grav: 0, s0: 1, s1: 1, sx: 1, sy: 1,
+      rot: 0, rotVel: 0, alignVel: false, alpha: 1, curve: 'smoke', seed: 0,
+    });
   }
-  P.geo.attributes.position.needsUpdate = true; P.geo.attributes.color.needsUpdate = true;
+  const ringGeo = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < FX_SCENE.maxRings; i++) {
+    const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, opacity: 0 });
+    const mesh = new THREE.Mesh(ringGeo, mat);
+    mesh.rotation.x = -Math.PI / 2; mesh.visible = false; mesh.frustumCulled = false; mesh.renderOrder = 6;
+    scene.add(mesh);
+    fxPool.rings.push({ mesh, mat, active: false, delay: 0, age: 0, life: 1, s0: 1, s1: 1, alpha: 1, rotVel: 0 });
+  }
+  try {
+    new THREE.TextureLoader().load(FX_SCENE.atlas, (base) => {
+      const G = FX_SCENE.grid;
+      base.colorSpace = THREE.SRGBColorSpace;
+      base.flipY = true;
+      for (let i = 0; i < G * G; i++) {
+        const t = base.clone();
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.flipY = true;
+        t.repeat.set(1 / G, 1 / G);
+        t.offset.set((i % G) / G, (G - 1 - Math.floor(i / G)) / G);
+        t.needsUpdate = true;
+        fxPool.tex.push(t);
+      }
+      // 最初に画像を割り当てておき、再生時の作り直しを防ぐ
+      for (const p of fxPool.sprites) { p.mat.map = fxPool.tex[0]; p.mat.needsUpdate = true; }
+      for (const r of fxPool.rings) { r.mat.map = fxPool.tex[FX_SCENE.tile.ring]; r.mat.needsUpdate = true; }
+      fxPool.ready = true;
+    }, undefined, () => { /* 読み込めないときは何も出さず、エラーも出さない */ });
+  } catch (e) { /* 無視 */ }
 }
 
-function updateParticles(dt) {
-  const P = pres.particles; if (!P) return;
-  const pos = P.geo.attributes.position.array;
-  for (let i = 0; i < P.N; i++) {
-    if (P.life[i] <= 0) continue;
-    P.life[i] -= dt;
-    P.vel[i * 3 + 1] -= 2.5 * dt;
-    pos[i * 3] += P.vel[i * 3] * dt; pos[i * 3 + 1] += P.vel[i * 3 + 1] * dt; pos[i * 3 + 2] += P.vel[i * 3 + 2] * dt;
-    if (P.life[i] <= 0) pos[i * 3 + 1] = -9999;
+function clearFx() {
+  for (const p of fxPool.sprites) { p.active = false; p.sp.visible = false; }
+  for (const r of fxPool.rings) { r.active = false; r.mesh.visible = false; }
+}
+
+function fxCount(n) {
+  let c = n;
+  if (fireLow()) c *= 0.5;
+  if (calmMotion) c /= 3;
+  return Math.max(1, Math.round(c));
+}
+
+function fxAllocSprite() {
+  const lim = fireLow() ? Math.floor(FX_SCENE.maxSprites / 2) : FX_SCENE.maxSprites;
+  let old = null, oldQ = -1;
+  for (let i = 0; i < lim; i++) {
+    const p = fxPool.sprites[i];
+    if (!p.active) return p;
+    const q = p.age / p.life;
+    if (q > oldQ) { oldQ = q; old = p; }
   }
-  P.geo.attributes.position.needsUpdate = true;
+  return old;
+}
+
+function fxSpawnSprite(o) {
+  const p = fxAllocSprite();
+  if (!p) return;
+  const add = !!o.add;
+  p.active = true; p.delay = o.delay || 0; p.age = 0; p.life = o.life || 1;
+  p.pos.set(o.x, o.y, o.z);
+  p.vel.set(o.vx || 0, o.vy || 0, o.vz || 0);
+  p.drag = o.drag || 0; p.grav = o.grav || 0;
+  p.s0 = o.s0 != null ? o.s0 : 1; p.s1 = o.s1 != null ? o.s1 : p.s0;
+  p.sx = o.sx || 1; p.sy = o.sy || 1;
+  p.rot = o.rot || 0; p.rotVel = o.rotVel || 0; p.alignVel = !!o.alignVel;
+  p.alpha = (o.alpha != null ? o.alpha : 1) * (add && calmMotion ? FX_SCENE.calmGlow : 1);
+  p.curve = o.curve || (add ? 'glow' : 'smoke');
+  p.seed = Math.random() * 6.28;
+  p.mat.map = fxPool.tex[o.tile];
+  p.mat.color.set(o.color || '#ffffff');
+  p.mat.blending = add ? THREE.AdditiveBlending : THREE.NormalBlending;
+  if (p.alignVel) {
+    camera.getWorldQuaternion(FX_Q0).invert();
+    FX_V0.copy(p.vel).applyQuaternion(FX_Q0);
+    p.mat.rotation = FX_V0.x * FX_V0.x + FX_V0.y * FX_V0.y > 1e-6 ? Math.atan2(-FX_V0.x, FX_V0.y) : p.rot;
+  } else {
+    p.mat.rotation = p.rot;
+  }
+  p.mat.opacity = 0;
+  p.sp.position.copy(p.pos);
+  p.sp.scale.set(p.s0 * p.sx, p.s0 * p.sy, 1);
+  p.sp.visible = p.delay <= 0;
+}
+
+function fxSpawnRing(o) {
+  let r = fxPool.rings.find(x => !x.active);
+  if (!r) r = fxPool.rings.reduce((a, b) => (a.age / a.life > b.age / b.life ? a : b));
+  r.active = true; r.delay = o.delay || 0; r.age = 0; r.life = o.life || 0.7;
+  r.s0 = o.s0 || 0.5; r.s1 = o.s1 || 3;
+  r.alpha = (o.alpha != null ? o.alpha : 0.75) * (calmMotion ? FX_SCENE.calmGlow : 1);
+  r.rotVel = o.rotVel || 0;
+  r.mat.color.set(o.color || '#ffffff');
+  r.mat.opacity = 0;
+  r.mesh.position.set(o.x, o.y, o.z);
+  r.mesh.rotation.set(-Math.PI / 2, 0, Math.random() * 6.28);
+  r.mesh.scale.setScalar(r.s0);
+  r.mesh.visible = r.delay <= 0;
+}
+
+function fxPlay(kind, worldPos, scale = 1, colorOpt = null) {
+  if (!fxPool.ready || !worldPos) return;
+  const T = FX_SCENE.tile, sc = scale || 1, x = worldPos.x, y = worldPos.y, z = worldPos.z;
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const smokeTiles = [T.smokeA, T.smokeB, T.smokeC];
+
+  if (kind === 'land') {
+    const C = FX_SCENE.land, nSmoke = fxCount(C.smokes), nDirt = fxCount(C.dirts);
+    for (let i = 0; i < nSmoke; i++) {
+      const a = (i + Math.random() * 0.6) / nSmoke * Math.PI * 2, sp = (2.0 + Math.random() * 1.4) * sc, rad = 0.35 * sc;
+      fxSpawnSprite({
+        tile: smokeTiles[i % 3], color: pick(C.smokeColors), add: false, curve: 'smoke',
+        x: x + Math.cos(a) * rad, y: y + (0.14 + Math.random() * 0.14) * sc, z: z + Math.sin(a) * rad,
+        vx: Math.cos(a) * sp, vy: (0.15 + Math.random() * 0.25) * sc, vz: Math.sin(a) * sp,
+        drag: 1.8, grav: 0.25 * sc, s0: (0.65 + Math.random() * 0.25) * sc, s1: (1.8 + Math.random() * 0.7) * sc,
+        life: 1.4 + Math.random() * 0.4, alpha: 0.8, rot: Math.random() * 6.28, rotVel: (Math.random() - 0.5) * 1.4,
+      });
+    }
+    for (let i = 0; i < nDirt; i++) {
+      const a = Math.random() * Math.PI * 2, sp = (1.4 + Math.random() * 1.3) * sc, rad = 0.3 * sc;
+      fxSpawnSprite({
+        tile: T.dirt, color: pick(C.dirtColors), add: false, curve: 'dirt',
+        x: x + Math.cos(a) * rad, y: y + 0.12 * sc, z: z + Math.sin(a) * rad,
+        vx: Math.cos(a) * sp, vy: (1.9 + Math.random() * 1.1) * sc, vz: Math.sin(a) * sp,
+        drag: 0.5, grav: -7.5 * sc, s0: (0.24 + Math.random() * 0.12) * sc, s1: 0.2 * sc,
+        life: 0.65 + Math.random() * 0.25, alpha: 0.85, rot: Math.random() * 6.28, rotVel: (Math.random() - 0.5) * 9,
+      });
+    }
+    fxSpawnRing({ x, y: y + 0.04 * sc, z, s0: 0.6 * sc, s1: 5.5 * sc, life: 0.55, color: C.ringColor, alpha: 0.75 });
+    return;
+  }
+
+  if (kind === 'awake') {
+    const C = FX_SCENE.awake;
+    fxSpawnSprite({ tile: T.starBig, color: '#fff8dc', add: true, curve: 'glow', x, y, z, s0: 1.0 * sc, s1: 5.2 * sc, life: 0.85, alpha: 0.95, rotVel: 0.4 });
+    fxSpawnSprite({ tile: T.twirl, color: '#ffd76a', add: true, curve: 'glow', x, y, z, s0: 0.8 * sc, s1: 4.6 * sc, life: 1.0, alpha: 0.75, rot: Math.random() * 6.28, rotVel: 3.2 });
+    fxSpawnSprite({ tile: T.twirl, color: '#fffaf0', add: true, curve: 'glow', x, y, z, s0: 0.6 * sc, s1: 3.8 * sc, life: 0.9, delay: 0.05, alpha: 0.65, rot: Math.random() * 6.28, rotVel: -4.0 });
+    const nStreak = fxCount(C.streaks);
+    for (let i = 0; i < nStreak; i++) {
+      const a = (i + Math.random() * 0.5) / nStreak * Math.PI * 2, rad = (0.4 + Math.random() * 1.2) * sc;
+      fxSpawnSprite({
+        tile: T.streak, color: pick(C.colors), add: true, curve: 'glow',
+        x: x + Math.cos(a) * rad, y: y - (0.3 + Math.random() * 1.2) * sc, z: z + Math.sin(a) * rad,
+        vx: Math.cos(a) * 0.25 * sc, vy: (3.2 + Math.random() * 2.0) * sc, vz: Math.sin(a) * 0.25 * sc,
+        drag: 0.8, grav: 0.4 * sc, s0: 0.85 * sc, s1: 1.35 * sc, sx: 0.35, sy: 1.6,
+        life: 0.7 + Math.random() * 0.45, delay: Math.random() * 0.25, alpha: 0.85,
+      });
+    }
+    const nElec = calmMotion ? 1 : C.electrics;
+    for (let i = 0; i < nElec; i++) {
+      const a = Math.random() * Math.PI * 2, rad = (0.25 + Math.random() * 0.65) * sc;
+      fxSpawnSprite({
+        tile: T.electric, color: i % 2 ? '#ffe28a' : '#fffaf0', add: true, curve: 'flicker',
+        x: x + Math.cos(a) * rad, y: y + (Math.random() - 0.5) * 0.8 * sc, z: z + Math.sin(a) * rad,
+        s0: 1.8 * sc, s1: 2.6 * sc, life: 0.18, delay: i * 0.14, alpha: 0.9, rot: Math.random() * 6.28,
+      });
+    }
+    return;
+  }
+
+  if (kind === 'farewell') {
+    const C = FX_SCENE.farewell;
+    fxSpawnSprite({ tile: T.glint, color: '#fff6d6', add: true, curve: 'soft', x, y, z, s0: 0.8 * sc, s1: 3.2 * sc, life: 1.2, alpha: 0.8, rotVel: 0.2 });
+    const nDot = fxCount(C.dots);
+    for (let i = 0; i < nDot; i++) {
+      const a = Math.random() * Math.PI * 2, rad = (0.2 + Math.random() * 0.9) * sc;
+      fxSpawnSprite({
+        tile: T.dot, color: pick(C.colors), add: true, curve: 'soft',
+        x: x + Math.cos(a) * rad, y: y + (Math.random() - 0.6) * sc, z: z + Math.sin(a) * rad,
+        vx: (Math.random() - 0.5) * 0.3 * sc, vy: (0.7 + Math.random() * 0.7) * sc, vz: (Math.random() - 0.5) * 0.3 * sc,
+        drag: 0.3, grav: 0.15 * sc, s0: (0.18 + Math.random() * 0.1) * sc, s1: 0.06 * sc,
+        life: 1.6 + Math.random() * 0.8, delay: Math.random() * 0.4, alpha: 0.75,
+      });
+    }
+    return;
+  }
+
+  if (kind === 'firework') {
+    const fw = colorOpt && colorOpt.color ? colorOpt : FX_SCENE.firework.shots[0];
+    fxSpawnSprite({ tile: T.light, color: fw.core, add: true, curve: 'glow', x, y, z, s0: 0.5 * sc, s1: 2.3 * sc, life: 0.38, alpha: 0.55 });
+    fxSpawnSprite({ tile: T.star, color: '#ffffff', add: true, curve: 'glow', x, y, z, s0: 0.4 * sc, s1: 1.5 * sc, life: 0.3, alpha: 0.5, rot: Math.random() * 6.28 });
+    const n = fxCount(FX_SCENE.firework.streaks), golden = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < n; i++) {
+      const yy = 1 - (i + 0.5) / n * 2, rr = Math.sqrt(Math.max(0, 1 - yy * yy)), th = golden * i + (Math.random() - 0.5) * 0.25;
+      const sp = (2.6 + Math.random() * 0.8) * sc;
+      fxSpawnSprite({
+        tile: T.streak, color: i % 5 === 0 ? fw.core : fw.color, add: true, curve: 'firework',
+        x, y, z, vx: Math.cos(th) * rr * sp, vy: yy * sp, vz: Math.sin(th) * rr * sp,
+        drag: 1.6, grav: -1.1 * sc, s0: 0.7 * sc, s1: 1.1 * sc, sx: 0.6, sy: 1.35,
+        life: 1.8 + Math.random() * 0.4, alpha: 1, alignVel: true,
+      });
+    }
+    return;
+  }
+
+  if (kind === 'mascot') {
+    const C = FX_SCENE.mascot, n = fxCount(C.smokes);
+    for (let i = 0; i < n; i++) {
+      const a = (i + Math.random() * 0.5) / n * Math.PI * 2, sp = (0.55 + Math.random() * 0.4) * sc, rad = 0.06 * sc;
+      fxSpawnSprite({
+        tile: smokeTiles[i % 3], color: pick(C.colors), add: false, curve: 'smoke',
+        x: x + Math.cos(a) * rad, y: y + 0.04 * sc, z: z + Math.sin(a) * rad,
+        vx: Math.cos(a) * sp, vy: (0.12 + Math.random() * 0.2) * sc, vz: Math.sin(a) * sp,
+        drag: 2.6, grav: 0.2 * sc, s0: 0.14 * sc, s1: (0.34 + Math.random() * 0.1) * sc,
+        life: 0.8 + Math.random() * 0.2, alpha: 0.5, rot: Math.random() * 6.28, rotVel: (Math.random() - 0.5) * 1.2,
+      });
+    }
+    return;
+  }
+
+  if (kind === 'campus') {
+    const C = FX_SCENE.campus, n = fxCount(C.beams);
+    fxSpawnRing({ x, y: y - 0.02 * sc, z, s0: 0.35 * sc, s1: 2.0 * sc, life: 1.0, color: C.ringColor, alpha: 0.65, rotVel: 0.4 });
+    for (let i = 0; i < n; i++) {
+      const a = (i + Math.random() * 0.35) / n * Math.PI * 2, rad = (0.55 + Math.random() * 0.3) * sc;
+      fxSpawnSprite({
+        tile: T.beam, color: C.colors[i % C.colors.length], add: true, curve: 'soft',
+        x: x + Math.cos(a) * rad, y: y - 0.05 * sc, z: z + Math.sin(a) * rad,
+        vy: (0.35 + Math.random() * 0.2) * sc, drag: 0.5,
+        s0: 0.35 * sc, s1: 0.55 * sc, sx: 0.35, sy: 1.6,
+        life: 1.1 + Math.random() * 0.2, delay: Math.random() * 0.2, alpha: 0.55,
+      });
+    }
+    return;
+  }
+
+  if (kind === 'hit') {
+    const pal = FX_SCENE.hit[colorOpt === 'blue' ? 'blue' : 'gold'];
+    fxSpawnSprite({ tile: T.scorch, color: pal.main, add: true, curve: 'glow', x, y, z, s0: 0.35 * sc, s1: 1.35 * sc, life: 0.4, alpha: 0.9, rot: Math.random() * 6.28, rotVel: 1.2 });
+    const nSmoke = fxCount(FX_SCENE.hit.smokes);
+    for (let i = 0; i < nSmoke; i++) {
+      const a = Math.random() * Math.PI * 2, sp = (0.6 + Math.random() * 0.4) * sc;
+      fxSpawnSprite({
+        tile: smokeTiles[i % 2], color: pal.smoke, add: false, curve: 'smoke',
+        x: x + (Math.random() - 0.5) * 0.2 * sc, y: y + (Math.random() - 0.5) * 0.2 * sc, z: z + (Math.random() - 0.5) * 0.2 * sc,
+        vx: Math.cos(a) * sp, vy: (0.3 + Math.random() * 0.3) * sc, vz: Math.sin(a) * sp,
+        drag: 2.0, grav: 0.3 * sc, s0: 0.45 * sc, s1: 1.15 * sc, life: 0.85 + Math.random() * 0.2, alpha: 0.4, rot: Math.random() * 6.28, rotVel: (Math.random() - 0.5) * 1.4,
+      });
+    }
+    const nDot = fxCount(FX_SCENE.hit.dots);
+    for (let i = 0; i < nDot; i++) {
+      const a = Math.random() * Math.PI * 2, el = (Math.random() - 0.3) * 1.4, sp = (1.8 + Math.random() * 1.4) * sc;
+      fxSpawnSprite({
+        tile: T.dot, color: i % 2 ? pal.pale : pal.main, add: true, curve: 'glow',
+        x, y, z, vx: Math.cos(a) * Math.cos(el) * sp, vy: Math.sin(el) * sp + 0.5 * sc, vz: Math.sin(a) * Math.cos(el) * sp,
+        drag: 2.2, grav: -2.0 * sc, s0: 0.22 * sc, s1: 0.06 * sc, life: 0.5 + Math.random() * 0.25, alpha: 0.85,
+      });
+    }
+    return;
+  }
+
+  if (kind === 'vanish') {
+    const C = FX_SCENE.vanish;
+    fxSpawnSprite({ tile: T.twirl, color: C.twirl, add: true, curve: 'soft', x, y, z, s0: 0.95 * sc, s1: 0.05 * sc, life: 0.65, alpha: 0.8, rot: Math.random() * 6.28, rotVel: 5.5 });
+    fxSpawnSprite({ tile: T.light, color: C.light, add: true, curve: 'soft', x, y, z, s0: 0.75 * sc, s1: 1.1 * sc, life: 0.75, alpha: 0.55 });
+  }
+}
+
+function fxOpacityCurve(p, q) {
+  if (p.curve === 'glow') return Math.min(1, q / 0.08) * Math.pow(1 - q, 2.2);
+  if (p.curve === 'soft') return Math.min(1, q / 0.2) * Math.pow(1 - q, 1.4);
+  if (p.curve === 'dirt') return Math.min(1, q / 0.05) * (1 - smooth(0.65, 1, q));
+  if (p.curve === 'flicker') return Math.min(1, q / 0.1) * (1 - q) * (0.55 + 0.45 * Math.sin(p.age * 70 + p.seed));
+  if (p.curve === 'firework') return Math.min(1, q / 0.06) * (1 - smooth(0.45, 1, q));
+  return Math.min(1, q / 0.15) * Math.pow(1 - q, 1.5);
+}
+
+function updateFx(dt) {
+  if (!fxPool.ready) return;
+  camera.getWorldQuaternion(FX_Q0).invert();
+  for (const p of fxPool.sprites) {
+    if (!p.active) continue;
+    if (p.delay > 0) {
+      p.delay -= dt;
+      if (p.delay > 0) continue;
+      p.sp.visible = true;
+    }
+    p.age += dt;
+    if (p.age >= p.life) { p.active = false; p.sp.visible = false; continue; }
+    const q = p.age / p.life;
+    if (p.drag) p.vel.multiplyScalar(Math.exp(-p.drag * dt));
+    if (p.grav) p.vel.y += p.grav * dt;
+    p.pos.addScaledVector(p.vel, dt);
+    p.sp.position.copy(p.pos);
+    const sk = p.curve === 'smoke' || p.curve === 'glow' ? 1 - (1 - q) * (1 - q) : q;
+    const s = Math.max(0.001, p.s0 + (p.s1 - p.s0) * sk);
+    p.sp.scale.set(s * p.sx, s * p.sy, 1);
+    if (p.alignVel) {
+      FX_V0.copy(p.vel).applyQuaternion(FX_Q0);
+      if (FX_V0.x * FX_V0.x + FX_V0.y * FX_V0.y > 1e-6) p.mat.rotation = Math.atan2(-FX_V0.x, FX_V0.y);
+    } else if (p.rotVel) {
+      p.rot += p.rotVel * dt;
+      p.mat.rotation = p.rot;
+    }
+    p.mat.opacity = p.alpha * fxOpacityCurve(p, q);
+  }
+  for (const r of fxPool.rings) {
+    if (!r.active) continue;
+    if (r.delay > 0) {
+      r.delay -= dt;
+      if (r.delay > 0) continue;
+      r.mesh.visible = true;
+    }
+    r.age += dt;
+    if (r.age >= r.life) { r.active = false; r.mesh.visible = false; continue; }
+    const q = r.age / r.life, sk = 1 - Math.pow(1 - q, 2.5);
+    r.mesh.scale.setScalar(r.s0 + (r.s1 - r.s0) * sk);
+    if (r.rotVel) r.mesh.rotation.z += r.rotVel * dt;
+    r.mat.opacity = r.alpha * Math.min(1, q / 0.1) * Math.pow(1 - q, 1.8);
+  }
 }
 
 function currentHeading() {
@@ -3870,6 +4280,7 @@ function goStep(i, elapsed = 0) {
   const prev = pres.step;
   pres.step = Math.max(0, Math.min(PRES_STEPS.length - 1, i));
   const s = pres.step;
+  if (s !== prev) clearFx();
   if (s !== prev || !pres.stepAt) pres.stepAt = Date.now() - elapsed * 1000;
   if (s === ST.TITLE && prev !== ST.TITLE) {
     if (!pres.faced && !renderer.xr.isPresenting) faceFront();   // 「正面に合わせる」を押さなかった人は、今向いている方向を正面にする
@@ -3943,7 +4354,7 @@ function updatePresentation() {
   updateArVr(dt, now);
   updateVr();
   updateFinale();
-  updateParticles(dt);
+  updateFx(dt);
 }
 
 // ===== フィナーレ（部屋の大スクリーンへ近づいて暗転する）=====
@@ -4212,7 +4623,7 @@ function updateArVr(dt, now) {
     // スマホでその文字が手のひらに出ているときは、浮かべる方は隠す
     if (!inXR && want && palms.some(p => p.obj && !p.removing && p.kind === kind)) want = false;
     // VRが消えるとき（ARだけの段階に進んだとき）は、はじけて消える
-    if (L.wanted && !want && kind === 'VR' && s === ST.ARONLY && L.k > 0.5) presBurst(L.sprite.position.clone(), 90);
+    if (L.wanted && !want && kind === 'VR' && s === ST.ARONLY && L.k > 0.5) fxPlay('vanish', L.sprite.position.clone(), inXR ? 0.5 : 1);
     L.wanted = want;
     L.k = want ? Math.min(1, L.k + dt * 3) : Math.max(0, L.k - dt * 4);
     L.sprite.visible = L.k > 0.001;

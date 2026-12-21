@@ -144,7 +144,7 @@
     - 開いているかは、AIのパー判定ではなく、指が伸びているかを手の骨格の立体的な位置から判定している
     - サンタ帽をかぶっている人の手は、グー以外ならいつでも（横向き・手の甲・指が重なっていても）水晶が出る。短いグーで水晶が消える
   - グッド👍：最寄りの地点の案内文を表示
-  - 人差し指で空中に円を描く（約1.2周）：魔法が発動。時計回りは金色の星の魔法、反時計回りは青紫の光の魔法（立方体もジャンプ／カラフルに）
+  - 人差し指で空中に円を描く（約1.2周）：魔法が発動。時計回りは金色の火花の魔法、反時計回りは青い火花の魔法（立方体もジャンプ／カラフルに）
     - 回している途中は、指先に光の軌跡と、あと何周かを示す紫の輪が出る
   - 「人の後ろに隠す」がONのときは、人の部分がいちばん手前に表示され、立方体が人の後ろに隠れて見える（実際の距離に関係なく、人は常に手前になる）
 
@@ -181,6 +181,8 @@
 | `models/mdl_boss_momo_v02.glb` | ボス「桃・Shadow」。動き6つ（待つ・横なぎ・縦斬り・ほえる・当たる・倒れる）、4.0MB | 高さ3.0m | サークルで用意した画像から TRELLIS.2（ComfyUI）で3D化し、Blenderで軽量化と骨入れ |
 | `models/mdl_boss_sontyou_v03.glb` | ボス「ロード・ビレッジ-オリジン」。動き7つ（待つ・光線・雷・光の球・目覚め・当たる・天界へ戻る）、3.7MB | 高さ3.0m | 同上。実在の人をもとにしており、本人の了承を得ている |（v02 は前の版で、今は使っていない）
 | `models/mdl_fx_beam_v01.glb`、`mdl_fx_charge_v01.glb`、`mdl_fx_orb_v01.glb`、`mdl_fx_lightning_v01.glb`、`mdl_fx_lightning_arc_v01.glb` | ロード・ビレッジ-オリジンの攻撃（ファイル名だけ変更） | 約0.3〜1.2m | [3DAssets.dev](https://3dassets.dev/)、[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)（表記は不要） |
+| `models/fx/explosion.webp` | 桃・Shadowの爆発の連続画像（25コマ） | 1024×1024 | Unity「[Free VFX image sequences and flipbooks](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks)」の Explosion02（CC0）。WebPに変換 |
+| `models/fx/particles.webp` | 煙・光・火花など16種類を1枚にまとめたもの | 1024×1024 | [Kenney「Particle Pack」](https://kenney.nl/assets/particle-pack)（CC0）。縮小して並べた |
 
 - キャンパス模型には、主な建物の位置の印（空のノード。名前は extras の `label_ja` に入っている）がある：
   `spot_agri_bldg1`（農学部1号館）、`spot_pharm_bldg1`（薬学部1号館）、`spot_eng_bldg1`（工学部1号館）、`spot_muscat_union`（マスカットユニオン）、`spot_eng_lab_bldg`（実験研究棟）、`spot_gened_a`（一般教育棟A棟）。
