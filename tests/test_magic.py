@@ -1,0 +1,156 @@
+"""魔法・バリアの判定を試す。index.html から「判定」の範囲だけを取り出し、Chromium の中で動かす（カメラもネットも使わない）。
+使い方: python tests/test_magic.py
+"""
+import re
+import sys
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+
+JS = r"""
+() => {
+  const results = [], ok = (name, cond, info = '') => results.push([name, !!cond, String(info)]);
+  // ----- 手の模型：右手を、甲をカメラに向けて指を上にした形で作り、曲げて・回して21個の点にする -----
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5;
+  function hand(shape, { palm = false, turn = 0, tilt = 0, left = false, noise = 0, w = 720, h = 1280, scale = 260 } = {}) {
+    const bend = { open: [0, 0, 0, 0], fist: [1, 1, 1, 1], thumb: [1, 1, 1, 1], two: [0, 0, 1, 1], victory: [0, 0, 1, 1], point: [0, 1, 1, 1], pinch: [.62, .62, 0, 0], horns: [0, 1, 1, 0], three: [0, 0, 0, 1] }[shape];
+    const base = [[-.28, -.95], [-.05, -1], [.17, -.93], [.36, -.8]], spread = shape === 'victory' ? [-.3, .3, 0, 0] : shape === 'two' ? [.03, -.03, 0, 0] : [-.16, -.03, .1, .24], len = [[.42, .26, .22], [.47, .3, .23], [.43, .28, .22], [.33, .2, .19]];
+    const p = [[0, 0, 0]];
+    const th = { open: [[-.25, -.15, .03], [-.48, -.38, .06], [-.66, -.58, .08], [-.8, -.76, .08]], thumb: null }[shape] || [[-.22, -.18, .1], [-.34, -.45, .25], [-.2, -.66, .42], [-.02, -.72, .5]];
+    for (const t of th) p.push(t);
+    base.forEach(([x, y], f) => {
+      let a = 0; const q = [x, y, 0]; p.push([...q]);
+      const steps = bend[f] === 1 ? [1.45, 1.75, 1.1] : bend[f] ? [.9, .9, .5] : [.05, .06, .05];
+      steps.forEach((s, i) => { a += s; q[0] += Math.sin(spread[f]) * len[f][i] * Math.cos(a); q[1] -= Math.cos(spread[f]) * len[f][i] * Math.cos(a); q[2] += len[f][i] * Math.sin(a); p.push([...q]); });
+    });
+    if (shape === 'pinch') { const t = [(p[8][0] + p[12][0]) / 2, (p[8][1] + p[12][1]) / 2, (p[8][2] + p[12][2]) / 2 - .05]; p[4] = t; p[3] = [t[0] - .12, t[1] + .2, t[2] * .8]; }
+    if (shape === 'thumb') {   // 親指を立てる：手を横に倒し、親指だけを上へ
+      p[1] = [-.25, -.2, .05]; p[2] = [-.45, -.42, .06]; p[3] = [-.72, -.48, .05]; p[4] = [-.98, -.5, .04]; turn += Math.PI / 2;
+    }
+    return p.map(([x, y, z]) => {
+      if (left) x = -x;
+      if (palm) { x = -x; z = -z; }
+      { const c = Math.cos(tilt), s = Math.sin(tilt); [x, z] = [x * c - z * s, x * s + z * c]; }
+      { const c = Math.cos(turn), s = Math.sin(turn); [x, y] = [x * c - y * s, x * s + y * c]; }
+      return { x: (w * .5 + x * scale) / w + rnd() * noise, y: (h * .55 + y * scale) / h + rnd() * noise, z: z * scale / w + rnd() * noise };
+    });
+  }
+  const V = { w: 720, h: 1280 }, read = (s, o = {}, r = {}) => readHand(hand(s, o), { ...V, side: o.left ? -1 : 1, ...r }).pose;
+
+  // ----- 1. 手の形 -----
+  for (const left of [false, true]) {
+    const n = left ? '左手' : '右手';
+    ok(`${n}：甲が見える開いた手＝相手へ`, read('open', { left }) === 'enemy', read('open', { left }));
+    ok(`${n}：手のひらが見える＝自分へ`, read('open', { left, palm: true }) === 'self', read('open', { left, palm: true }));
+    ok(`${n}：代表者（カメラに手のひら）＝相手へ`, read('open', { left, palm: true }, { palmIsEnemy: true }) === 'enemy');
+    ok(`${n}：真横を向いた手は、どちらでもない`, read('open', { left, tilt: Math.PI / 2 }) === 'open', read('open', { left, tilt: Math.PI / 2 }));
+    ok(`${n}：指を下に向けた開いた手でも、向きは同じ`, read('open', { left, turn: Math.PI }) === 'enemy');
+    ok(`${n}：グー`, read('fist', { left }) === 'fist' && read('fist', { left, palm: true }) === 'fist', read('fist', { left }));
+    ok(`${n}：2本そろえて上・下`, read('two', { left }) === 'up' && read('two', { left, turn: Math.PI }) === 'down', read('two', { left }));
+    ok(`${n}：薬指と小指だけ開く`, read('pinch', { left }) === 'pinch' && read('pinch', { left, palm: true }) === 'pinch', read('pinch', { left }));
+  }
+  ok('右手：グッド', read('thumb') === 'thumb', read('thumb'));
+  ok('左手：グッド', (() => { const lm = hand('thumb').map(p => ({ ...p, x: 1 - p.x })); return readHand(lm, { ...V, side: -1 }).pose; })() === 'thumb');
+  ok('鏡に映った代表者の手のひら＝相手へ', readHand(hand('open', { palm: true }).map(p => ({ ...p, x: 1 - p.x })), { ...V, side: 1, mirror: true, palmIsEnemy: true }).pose === 'enemy');
+  ok('左右が分からない手は「相手へ」にしない', read('open', {}, { side: 0 }) === 'open');
+  // 取り違え
+  ok('チョキは、そろえた2本指にしない', read('victory') === 'none', read('victory'));
+  ok('人差し指だけでは何も始まらない', read('point') === 'none');
+  ok('人差し指と小指（きつね・角）は水魔法にしない', read('horns') === 'none');
+  ok('3本指は何でもない', read('three') === 'none');
+  ok('横向きの2本指は上でも下でもない', read('two', { turn: Math.PI / 2 }) === 'none');
+  ok('グッドを下に向けたら（親指が下）グッドではない', read('thumb', { turn: Math.PI }) !== 'thumb', read('thumb', { turn: Math.PI }));
+  // 点がゆれても読める割合
+  for (const [s, o, want] of [['open', {}, 'enemy'], ['open', { palm: true }, 'self'], ['fist', {}, 'fist'], ['thumb', {}, 'thumb'], ['two', {}, 'up'], ['two', { turn: Math.PI }, 'down'], ['pinch', {}, 'pinch']]) {
+    let hit = 0; for (let i = 0; i < 300; i++) if (read(s, { ...o, noise: .012, turn: (o.turn || 0) + rnd() * .5, tilt: rnd() * .6, scale: 160 + (rnd() + .5) * 160 }) === want) hit++;
+    ok(`ゆれ・傾きがあっても読める：${want}`, hit >= 270, `${hit}/300`);
+  }
+
+  // ----- 2. 順番（形を100ミリ秒ごとに入れる）-----
+  const play = (list, c = makeCaster(), t0 = 1000) => { let t = t0; const ev = []; for (const [pose, sec] of list) for (let i = 0; i < Math.round(sec * 10); i++) { t += 100; if (pose !== null) ev.push(...c.feed(pose, t).map(e => ({ ...e, t }))); } return { ev, c, t, cast: ev.filter(e => e.type === 'cast').map(e => e.spell).join() }; };
+  const BOOM = [['thumb', 1.3], ['none', .2], ['fist', .4], ['none', .2], ['enemy', .4]], WIND = [['up', .4], ['none', .3], ['down', .4], ['none', .2], ['enemy', .4]], WATER = [['self', .5], ['none', .2], ['pinch', .4], ['none', .2], ['enemy', .4]];
+  ok('爆発：グッド1秒→グー→手のひら', play(BOOM).cast === 'boom');
+  ok('風：上→下→手のひら', play(WIND).cast === 'wind');
+  ok('水：自分へ→つまむ→手のひら', play(WATER).cast === 'water');
+  ok('グッドが0.6秒では出ない', play([['thumb', .6], ['fist', .4], ['enemy', .5]]).cast === '');
+  ok('グッドの途中で一瞬乱れても出る', play([['thumb', .5], ['none', .2], ['thumb', .7], ['fist', .4], ['enemy', .4]]).cast === 'boom');
+  ok('グーを飛ばすと出ない', play([['thumb', 1.3], ['enemy', 1]]).cast === '' );
+  ok('下を飛ばすと出ない', play([['up', .5], ['enemy', 1]]).cast === '');
+  ok('下→上の逆順では出ない', play([['down', .5], ['up', .5], ['enemy', .5]]).cast === '');
+  ok('つまむ形を飛ばすと出ない', play([['self', .5], ['enemy', 1]]).cast === '');
+  ok('最後に手のひらを自分へ向けたままなら出ない', play([['thumb', 1.3], ['fist', .4], ['self', 1]]).cast === '');
+  ok('自分側から手を返しても、爆発は出る', play([['thumb', 1.3], ['fist', .4], ['self', .5], ['open', .2], ['enemy', .4]]).cast === 'boom');
+  ok('手のひらだけでは何も出ない', play([['enemy', 3]]).cast === '');
+  ok('途中で3秒より長く止まるとやり直し', (() => { const r = play([...BOOM.slice(0, 3), ['none', 3.4], ['enemy', .5]]); return r.cast === '' && r.ev.some(e => e.type === 'cancel'); })());
+  ok('手が1秒消えるとやり直し', play([['up', .5], ['down', .5], [null, 1], ['enemy', .5]]).cast === '');
+  ok('手が0.5秒消えただけなら続く', play([['up', .5], ['down', .5], [null, .5], ['enemy', .5]]).cast === 'wind');
+  ok('途中で別の魔法に変えたら、変えた方だけ出る', play([['thumb', 1.3], ...WIND]).cast === 'wind');
+  ok('手を開いたままでも、1回しか出ない', play([...WIND, ['enemy', 3]]).cast === 'wind');
+  ok('続けて3つ出せる', play([...BOOM, ...WIND, ...WATER]).cast === 'boom,wind,water');
+  ok('1回だけの見まちがいでは進まない', play([['up', .1], ['none', .2], ['down', .1], ['enemy', .5]]).cast === '');
+  // 点の並びから、形の読み取りと順番を通しで
+  const full = (list, o = {}) => play(list.map(([s, sec, q]) => [s === null ? null : readHand(hand(s, { noise: .006, ...q }), { ...V, side: 1, ...o }).pose, sec])).cast;
+  ok('通し：爆発', full([['thumb', 1.3], ['fist', .4], ['open', .4]]) === 'boom');
+  ok('通し：風', full([['two', .4], ['two', .2, { turn: Math.PI / 2 }], ['two', .4, { turn: Math.PI }], ['open', .4]]) === 'wind');
+  ok('通し：水', full([['open', .5, { palm: true }], ['pinch', .4], ['open', .4]]) === 'water');
+  ok('通し：チョキでは風が出ない', full([['victory', .4], ['victory', .4, { turn: Math.PI }], ['open', .4]]) === '');
+
+  // ----- 3. 待ち時間と回復 -----
+  { const b = makeSpellBook(), r1 = b.tryCast('boom', 1000), r2 = b.tryCast('boom', 5900), r3 = b.tryCast('boom', 6000);
+    ok('爆発は2ダメージ・待ち時間5秒', r1.ok && r1.damage === 2 && !r2.ok && Math.abs(r2.left - .1) < .01 && r3.ok);
+    ok('待ち時間は魔法ごとに別', b.tryCast('wind', 6000).ok && b.tryCast('wind', 6000).ok === false && BATTLE.spells.wind.damage === 1); }
+  { const b = makeSpellBook(), a = b.tryCast('water', 0, true), c = b.tryCast('water', 5000, true), d = b.tryCast('water', 29000, true), e = b.tryCast('water', 34000, true);
+    ok('水：1ダメージ＋1回復', a.damage === 1 && a.heal === 1);
+    ok('回復の待ち時間中は、ダメージだけ', c.ok && c.damage === 1 && c.heal === 0 && d.ok && d.heal === 0);
+    ok('30秒たつと、また回復する', e.heal === 1); }
+  { const b = makeSpellBook(); b.tryCast('water', 0, false); ok('体力が満タンなら、回復の待ち時間を使わない', b.tryCast('water', 5000, true).heal === 1); }
+
+  // ----- 4. バリアとパリィ -----
+  const up = (t = 10000) => { const b = makeBarrier(); b.update(true, true, t); return b; };
+  { const b = makeBarrier(); b.update(false, true, 0); const x = b.on; b.update(true, false, 1); const y = b.on; b.update(true, true, 2); ok('ボタンと手のひらの両方がそろったときだけ出る', !x && !y && b.on); b.update(true, true, 600000); ok('出し続けても、時間では消えない', b.on); b.update(false, true, 600001); ok('ボタンを離すと消える', !b.on); }
+  { const b = up(), r1 = b.strike(12000), h = b.hits, r2 = b.strike(17000);
+    ok('1回目は赤くなり、2回目で壊れる', r1 === 'block' && h === 1 && r2 === 'break' && !b.on, [r1, h, r2]);
+    b.update(true, true, 21900); const early = b.on; b.update(true, true, 22000); ok('壊れたら5秒は出せない', !early && b.on); }
+  { const b = up(); b.strike(12000); b.update(true, true, 22100); const h = b.hits; ok('10秒受けなければ元に戻り、次は壊れない', h === 0 && b.strike(22200) === 'block' && b.on); }
+  { const b = up(); b.strike(12000); b.update(false, true, 13000); b.update(true, true, 14000); ok('しまって出し直しても、赤い状態は残る', b.hits === 1); }
+  { const b = up(); ok('0.5秒以内ならパリィ', b.strike(10500) === 'parry'); }
+  { const b = up(); ok('0.5秒を過ぎたらふつうの防御', b.strike(10501) === 'block'); }
+  { const b = up(); b.strike(12000); b.update(false, true, 14000); b.update(true, true, 16700); const r = b.strike(17000), h = b.hits, r2 = b.strike(22000); ok('パリィで蓄積が戻り、次の1回では壊れない', r === 'parry' && h === 0 && r2 === 'block' && b.on, [r, h, r2]); }
+  { const b = up(); b.update(false, true, 12000); b.update(true, true, 12200); ok('連打で出し直しても、パリィにはならない', b.strike(12300) === 'block'); }
+  { const b = makeBarrier(); ok('出していなければ防げない', b.strike(1) === 'none'); }
+
+  // ----- 5. 体力 -----
+  { const p = makePlayer(); let r; for (let i = 0; i < 5; i++) r = p.hurt(1000); ok('体力5。0になると5秒休み', r === 'down' && p.isDown(5900) && !p.isDown(6000)); ok('休んだあと全回復', !p.update(5900) && p.update(6000) && p.hp === 5); p.hurt(7000); ok('回復は上限まで', p.heal(1) === 1 && p.heal(1) === 0); }
+  return results;
+}
+"""
+
+
+def run():
+    html = (ROOT / "index.html").read_text(encoding="utf-8")
+    m = re.search(r"// ▼▼▼ .*?\n(.*?)// ▲▲▲ 判定ここまで", html, re.S)
+    assert m, "index.html に「判定」の範囲がありません"
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        page = b.new_page()
+        page.add_script_tag(content=m.group(1))
+        res = page.evaluate(JS)
+        b.close()
+    return res
+
+
+def test_magic():
+    bad = [r for r in run() if not r[1]]
+    assert not bad, bad
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    res = run()
+    for name, good, info in res:
+        print(("OK  " if good else "NG  ") + name + (f"  [{info}]" if info and not good or "/" in info else ""))
+    ng = sum(not r[1] for r in res)
+    print(f"\n{len(res) - ng}/{len(res)} 件 合格")
+    sys.exit(1 if ng else 0)
