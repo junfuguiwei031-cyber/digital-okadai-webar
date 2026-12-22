@@ -73,6 +73,7 @@
   #btnBarrier b { font-size: 30px; line-height: 1.1; pointer-events: none; } #btnBarrier small { font-size: 11px; line-height: 1.25; font-weight: 700; pointer-events: none; }
   #btnBarrier.hold { background: rgba(20,110,170,0.85); } #btnBarrier.on { background: rgba(60,190,235,0.75); box-shadow: 0 0 18px #6fe3ff; }
   #btnBarrier.red { border-color: #ff7a66; background: rgba(170,30,24,0.8); box-shadow: 0 0 18px #ff6a55; } #btnBarrier.broken { border-color: #64748b; background: rgba(30,36,50,0.8); color: #cbd5e1; }
+  #btnCam { position: fixed; right: 10px; bottom: 222px; z-index: 7; display: none; width: auto; margin: 0; padding: 9px 12px; font-size: 13px; }
   #btnGuide { position: fixed; right: 10px; bottom: 176px; z-index: 7; display: none; width: auto; margin: 0; padding: 9px 12px; font-size: 13px; }
   #spellGuide { position: fixed; left: 50%; transform: translateX(-50%); bottom: 222px; z-index: 7; display: none; width: min(94vw, 620px); font-size: 13px; line-height: 1.55; } #spellGuide div { margin: 3px 0; }
   #msg { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 8; display: none; max-width: 85%; text-align: center; }
@@ -132,6 +133,7 @@
   <div id="bgmRow"><span id="bgmName" style="white-space:pre-line"></span><br><button class="btn small sub" id="btnBgmPick">タイトルの曲</button><button class="btn small sub" id="btnBgmMomo">桃Shadowの曲</button><button class="btn small sub" id="btnBgmSontyou">ロード・ビレッジ-オリジンの曲</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><br><button class="btn small sub" id="btnAudioLate">曲を遅らせる</button><button class="btn small sub" id="btnAudioEarly">曲を早める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
 <button class="btn sub" id="btnSound">🔇 音を出す</button>
 <button id="btnBarrier" type="button"></button>
+<button class="btn sub" id="btnCam">🔄 カメラ切り替え</button>
 <button class="btn sub" id="btnGuide">📖 魔法の出し方</button>
 <div id="spellGuide" class="panel"></div>
 <button class="btn sub" id="btnBossSkip">⏩ ボス戦を進める</button>
@@ -183,7 +185,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-23-boss2';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-23-easy3';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -273,20 +275,25 @@ const BATTLE = {
   // steps：手の形の順番。thumb：グッド、fist：グー、enemy：手のひらを相手へ、up・down：そろえた2本指を上・下、self：手のひらを自分へ、pinch：薬指と小指だけ開く
   spells: {
     boom: { name: '爆発魔法', icon: '🔥', damage: 2, coolSec: 5, color: '#ff9a3c', hue: 22, steps: ['thumb', 'fist', 'enemy'], hints: ['👍 グッドのまま1秒', '✊ 親指を引っ込めてグー', '✋ 手のひらを相手へ！'] },
-    wind: { name: '風魔法', icon: '🌀', damage: 1, coolSec: 5, color: '#5cf2b4', hue: 150, steps: ['up', 'down', 'enemy'], hints: ['人差し指と中指をそろえて上へ', 'そのまま指先を下へ', '✋ 手のひらを相手へ！'] },
-    water: { name: '水魔法', icon: '💧', damage: 1, coolSec: 5, heal: 1, healCoolSec: 30, color: '#62c8ff', hue: 200, steps: ['self', 'pinch', 'enemy'], hints: ['手のひらを自分へ', '人差し指と中指を親指で押さえる', '✋ 手のひらを相手へ！'] },
+    wind: { name: '風魔法', icon: '🌀', damage: 1, coolSec: 5, color: '#5cf2b4', hue: 150, steps: ['up', 'down', 'enemy'], hints: ['人差し指と中指をそろえて上へ', '指先を下へ（手は画面の中で）', '✋ 手のひらを相手へ！'] },
+    water: { name: '水魔法', icon: '💧', damage: 1, coolSec: 5, heal: 1, healCoolSec: 30, color: '#62c8ff', hue: 200, steps: ['self', 'pinch', 'enemy'], hints: ['手を開いて、手のひらを自分へ', '人差し指と中指を親指で押さえる', '✋ 手のひらを相手へ！'] },
   },
   gesture: {
     frames: 2,          // 同じ形が何回続けて見えたら、その形とみなすか（認識のゆれ対策）
-    holdSec: { thumb: 1, self: 0.25 },   // その形を続ける長さ（秒）
-    gapSec: 0.4,        // 続けている途中で、この長さまでは形が乱れてもよい
-    stepSec: 3,         // 次の形に移るまでの制限時間。過ぎたら最初から
-    lostSec: 0.8,       // 手がこの長さ映らなかったら、最初から
-    extended: 1.15,     // 指先が第二関節より手首からこの倍率以上遠ければ「伸びている」
-    together: 0.42,     // 2本の指先の間が、手の大きさのこの倍率より狭ければ「そろえている」（チョキと区別する）
-    upDown: 0.6,        // 指の向きが「上・下」とみなせる傾き（1で真上・真下）
-    facing: 0.3,        // 手のひらの向きが決まったとみなす強さ（0〜1。横を向いた手は0に近い）
-    pinch: 0.6,         // 親指の先と、人差し指・中指との間が、手の大きさのこの倍率より近ければ「押さえている」
+    quick: ['fist', 'down', 'enemy'],    // 1回見えただけで進めてよい形（順番の途中なので、まちがえにくい）
+    holdSec: { thumb: 0.8, self: 0.25 }, // その形を続ける長さ（秒）。グッドは「1秒」の案内より少し早く通す
+    gapSec: 0.7,        // 続けている途中で、この長さまでは形が乱れてもよい
+    stepSec: 5,         // 次の形に移るまでの制限時間。過ぎたら最初から
+    lostSec: 1.5,       // 手がこの長さ映らなかったら、最初から
+    restSec: 1.2,       // 魔法を出したあと、開いたままの手で水魔法の1つ目が始まらないようにする長さ
+    // ここから下は形の見分け方。「開き」＝手首から指先までが、第二関節までの何倍か（伸ばすと約1.6、握ると1より小さい）
+    extended: 1.1,      // 開きがこれ以上なら、伸びている（3本以上で「開いた手」）
+    curled: 1.25,       // 4本ともこれより小さければ、グーとみなす（グッドは、握りが甘くてもよいよう1割ゆるめる）
+    together: 0.5,      // 2本の指先の間が、手の大きさのこの倍率より狭ければ「そろえている」（チョキと区別する）
+    up: 0.5, down: 0.2, // 指先の上・下への傾き（1で真上・真下、0で真横）。下向きは指が奥を向いて短く映るので、少し下がれば認める
+    facing: 0.3,        // 手のひらの向きが決まったとみなす強さ（0〜1）。画面の確認用の表示にだけ使う
+    pinch: 0.15,        // 薬指・小指が、人差し指・中指よりこれだけ開いていれば「押さえている」
+    pinchNear: 0.5,     // または、親指の先が人差し指と中指の先に、手の大きさのこの倍率より近ければ「押さえている」
   },
   // breakHits：hitWindowSec の間にこの回数受けたら壊れる。その時間が過ぎれば、赤い状態は元に戻る（ボスの攻撃は3秒前後おき）
   // parrySec：バリアが出てから攻撃が届くまでがこの長さ以内ならパリィ。againSec：しまってすぐ出し直したときは、パリィにしない（ボタンの連打対策）
@@ -302,54 +309,55 @@ const BATTLE = {
 function readHand(lm, { w = 1, h = 1, side = 0, mirror = false, palmIsEnemy = false, hint = '' } = {}, G = BATTLE.gesture) {
   const P = lm.map(p => ({ x: p.x * w, y: p.y * h, z: (p.z || 0) * w })), d = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y, P[a].z - P[b].z);
   const size = Math.max(d(0, 9), d(5, 17) * 1.25, 1e-6);
-  const ext = [[6, 8], [10, 12], [14, 16], [18, 20]].map(([pip, tip]) => d(0, tip) > d(0, pip) * G.extended), n = ext.filter(Boolean).length;
+  const f = [[6, 8], [10, 12], [14, 16], [18, 20]].map(([pip, tip]) => d(0, tip) / Math.max(1e-6, d(0, pip))), n = f.filter(v => v > G.extended).length;
   // 手の甲か手のひらか：親指側と小指側の並びと、右手か左手かで決まる。プラスなら甲が見えている
   const ax = P[5].x - P[0].x, ay = P[5].y - P[0].y, bx = P[17].x - P[0].x, by = P[17].y - P[0].y;
   const back = Math.max(-1, Math.min(1, (ax * by - ay * bx) / (size * size) / 0.35)) * side * (mirror ? -1 : 1);
-  const facing = palmIsEnemy ? -back : back;   // プラス＝手のひらが相手向き、マイナス＝自分向き
-  let pose = 'none';
-  if (n === 4) pose = facing > G.facing ? 'enemy' : facing < -G.facing ? 'self' : 'open';
-  else if (n === 0) {
-    const dx = P[4].x - P[2].x, dy = P[4].y - P[2].y, top = Math.min(P[5].y, P[6].y, P[7].y, P[8].y, P[10].y);
-    const up = dy < -0.7 * Math.hypot(dx, dy) && P[4].y < top - size * 0.15;   // 親指だけが、ほかの指より上に立っている
-    pose = up || hint === 'Thumb_Up' ? 'thumb' : Math.min(...[5, 6, 7, 10, 11].map(i => d(4, i))) < size * 0.55 || hint === 'Closed_Fist' ? 'fist' : 'none';
-  } else if (ext[0] && ext[1] && !ext[2] && !ext[3]) {
-    const dx = P[8].x + P[12].x - P[5].x - P[9].x, dy = P[8].y + P[12].y - P[5].y - P[9].y, v = dy / (Math.hypot(dx, dy) || 1);
-    if (d(8, 12) < size * G.together) pose = v < -G.upDown ? 'up' : v > G.upDown ? 'down' : 'none';
-  } else if (!ext[0] && !ext[1] && ext[2] && ext[3]) {
-    if (Math.min(...[6, 7, 8, 10, 11, 12].map(i => d(4, i))) < size * G.pinch) pose = 'pinch';
-  }
-  return { pose, facing, size, extended: n };
+  const facing = palmIsEnemy ? -back : back;   // プラス＝手のひらが相手向き、マイナス＝自分向き（表示用。判定には使わない）
+  const dx = P[4].x - P[2].x, dy = P[4].y - P[2].y, top = Math.min(P[5].y, P[6].y, P[7].y, P[8].y, P[10].y), bent = Math.max(...f) < G.curled && f.filter(v => v > 1.15).length <= 1, loose = Math.max(...f) < G.curled * 1.1 && f[0] + f[1] + f[2] + f[3] < 4 * 1.12;
+  const vx = P[8].x + P[12].x - P[5].x - P[9].x, vy = P[8].y + P[12].y - P[5].y - P[9].y, v = vy / (Math.hypot(vx, vy) || 1);   // 人差し指と中指の向き。プラスが下
+  const is = {};
+  is.thumb = hint === 'Thumb_Up' || (loose && dy < -0.5 * Math.hypot(dx, dy) && P[4].y < top - size * 0.08);   // 親指だけが、ほかの指より上に立っている
+  is.fist = !is.thumb && (bent || hint === 'Closed_Fist');
+  is.pinch = !is.thumb && !is.fist && f[2] > 1.05 && f[3] > G.extended && ((f[2] + f[3] - f[0] - f[1]) / 2 > G.pinch || Math.max(d(4, 8), d(4, 12)) < size * G.pinchNear);
+  is.open = !is.pinch && !is.thumb && !is.fist && ((n >= 3 && f[0] > G.extended && f[1] > G.extended) || hint === 'Open_Palm');
+  is.up = !is.open && !is.pinch && Math.min(f[0], f[1]) > 1.15 && Math.max(f[2], f[3]) < Math.min(1.25, f[0] - 0.1, f[1] - 0.1) && d(8, 12) < size * G.together && v < -G.up;
+  is.down = !is.fist && !is.thumb && Math.max(f[0], f[1]) > G.extended && v > G.down;
+  // can：いま当てはまる形の全部。順番の途中では、これに次の形が入っていれば進む。開いた手は、相手向きと自分向きの両方に数える
+  // （手のひらと甲の見分けは、カメラの向きや左右の取り違えで逆になることがあり、向きで止めると魔法が出なくなるため）
+  const can = [...['thumb', 'fist', 'pinch', 'up', 'down'].filter(k => is[k]), ...(is.open ? ['self', 'enemy'] : [])];
+  const pose = is.open ? (facing > G.facing ? 'enemy' : facing < -G.facing ? 'self' : 'open') : can[0] || 'none';
+  return { pose, can, open: is.open, facing, size, extended: n };
 }
 
-// 1つの手で、3つの魔法の順番がどこまで進んだかを数える。feed に形を入れると、起きたこと（step・cast・cancel）を返す
+// 1つの手で、3つの魔法の順番がどこまで進んだかを数える。feed に形（1つ、または当てはまる形の並び）を入れると、起きたこと（step・cast・cancel）を返す
 function makeCaster(B = BATTLE) {
-  const G = B.gesture, S = B.spells, st = {}, c = { st, pose: '', n: 0, seen: 0, active: null, stage: 0, hold: 0, holding: null };
+  const G = B.gesture, S = B.spells, st = {}, names = [...new Set(Object.values(S).flatMap(q => q.steps))], c = { st, n: {}, seen: 0, castAt: -1e9, active: null, stage: 0, hold: 0, holding: null };
   const clear = (k) => { st[k] = { stage: 0, at: 0, holdAt: 0, holdSeen: 0 }; };
-  c.reset = () => { for (const k in S) clear(k); Object.assign(c, { pose: '', n: 0, active: null, stage: 0, hold: 0, holding: null }); };
+  c.reset = () => { for (const k in S) clear(k); Object.assign(c, { n: {}, active: null, stage: 0, hold: 0, holding: null }); };
   c.reset();
   c.feed = (pose, now) => {
-    const out = [];
+    const out = [], has = (p) => Array.isArray(pose) ? pose.includes(p) : pose === p;
     if (c.seen && now - c.seen > G.lostSec * 1000) { if (c.active) out.push({ type: 'cancel', spell: c.active }); c.reset(); }
     c.seen = now;
-    if (pose === c.pose) c.n++; else { c.pose = pose; c.n = 1; }
-    const sure = c.n >= G.frames;
+    for (const p of names) c.n[p] = has(p) ? (c.n[p] || 0) + 1 : 0;
+    const sure = (p) => c.n[p] >= (G.quick.includes(p) ? 1 : G.frames);
     for (const k in S) {
       const s = st[k], steps = S[k].steps, last = steps.length - 1, want = steps[s.stage];
       if (s.stage && now - s.at > G.stepSec * 1000) { clear(k); out.push({ type: 'cancel', spell: k }); continue; }
-      if (s.stage && pose === steps[s.stage - 1]) s.at = now;   // 前の形を続けている間は、制限時間を数えない
-      if (pose === want) {
-        const need = s.stage ? 0 : (G.holdSec[want] || 0) * 1000;
+      if (s.stage && has(steps[s.stage - 1])) s.at = now;   // 前の形を続けている間は、制限時間を数えない
+      if (has(want)) {
+        // 開いた手はいつでも水魔法の1つ目に見えるので、魔法を出した直後は始めず、ほかの魔法の途中なら長めに待つ
+        const start = !s.stage && want === 'self', busy = start && Object.keys(S).some(o => o !== k && st[o].stage);
+        if (start && now - c.castAt < G.restSec * 1000) continue;
+        const need = s.stage ? 0 : (busy ? 1 : G.holdSec[want] || 0) * 1000;
         if (need) { if (!s.holdAt) s.holdAt = now; s.holdSeen = now; if (now - s.holdAt < need) continue; }
-        if (!sure) continue;
-        if (s.stage === last) { c.reset(); c.seen = now; return [...out, { type: 'cast', spell: k }]; }
+        if (!sure(want)) continue;
+        if (s.stage === last) { c.reset(); c.seen = c.castAt = now; return [...out, { type: 'cast', spell: k }]; }
         s.stage++; s.at = now; s.holdAt = 0; out.push({ type: 'step', spell: k, stage: s.stage });
-        // 別の魔法を始めたら、途中の魔法はやめる。ただし、最後の形を待っている魔法は残す（手を返す途中で、水魔法の最初の形に見えることがあるため）
+        // 別の魔法を始めたら、途中の魔法はやめる。ただし、最後の形を待っている魔法は残す（最後に手を開くと、水魔法の最初の形にも見えるため）
         for (const o in S) if (o !== k && st[o].stage && (st[o].stage < last || s.stage === last)) clear(o);
-      } else {
-        if (s.holdAt && now - s.holdSeen > G.gapSec * 1000) s.holdAt = 0;
-        if (s.stage && s.stage < last && sure && pose === 'enemy') { clear(k); out.push({ type: 'cancel', spell: k }); }   // 途中の形を飛ばした
-      }
+      } else if (s.holdAt && now - s.holdSeen > G.gapSec * 1000) s.holdAt = 0;
     }
     c.active = null; c.stage = 0; c.hold = 0; c.holding = null;
     for (const k in S) {
@@ -361,6 +369,14 @@ function makeCaster(B = BATTLE) {
     return out;
   };
   return c;
+}
+
+// 開いたカメラが内側（画面側）か。頼んだ向きと違うカメラが開くことがあるので、カメラ自身の答えと名前で確かめる
+function isFrontCamera(asked, facingMode = '', label = '') {
+  if (facingMode) return facingMode === 'user';
+  if (/rear|back|背面|後/i.test(label)) return false;
+  if (/front|前面|内側/i.test(label)) return true;
+  return asked === 'user';
 }
 
 // 魔法の待ち時間。hurt：体力が減っているか（減っていないときは、回復の待ち時間を使わない）
@@ -866,7 +882,7 @@ async function loadVision(enableAfter = true) {
       });
       made.gesture = await GestureRecognizer.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: GESTURE_MODEL, delegate },
-        runningMode: 'VIDEO', numHands: 4
+        runningMode: 'VIDEO', numHands: 4, minHandDetectionConfidence: 0.4, minHandPresenceConfidence: 0.4, minTrackingConfidence: 0.4   // 下に向けた手・握った手も見失いにくくする（ふつうは0.5）
       });
     };
     const make = async (delegate) => {
@@ -970,7 +986,7 @@ function runGesture(ts) {
   if (pres.step === ST.CAMPUS && state.mode === 'present') { turnByCamera(hands, r); return; }   // シーン4：手のひらで模型を回すだけ
   if (magicStep(pres.step) && state.mode === 'present') {   // 魔法の練習・ボス戦：手の形で魔法とバリア
     magicHands(hands, hands.map((_, i) => { const hd = (r.handednesses || r.handedness || [])[i], h = hd && hd[0]; return !h ? 0 : (h.categoryName === 'Right') !== VR_SCENE.handsSwapped ? 1 : -1; }),
-      hands.map((_, i) => { const g = r.gestures && r.gestures[i] && r.gestures[i][0]; return g && g.score > 0.6 ? g.categoryName : ''; }));
+      hands.map((_, i) => { const g = r.gestures && r.gestures[i] && r.gestures[i][0]; return g && g.score > 0.45 ? g.categoryName : ''; }));
     return;
   }
   let global = null;   // 人を特定しないジェスチャー（パー・グッド）
@@ -1082,13 +1098,14 @@ function changeMagicStage(s, prev) {
 }
 
 // 発表者の端末で使うカメラ：魔法の練習・ボス戦は内側（鏡）。シーン4も、発表者がSurfaceの前で手を動かせるように内側のまま
-function cameraFor(s) { return magicStep(s) || (s === ST.CAMPUS && SHOW_SCENE.presenterMirror) ? 'user' : 'environment'; }
-const camUse = { facing: 'environment', seq: 0 };
-async function useCamera(facing) {
-  if (camUse.facing === facing || !state.stream) return;
+function cameraFor(s) { return magicStep(s) && camUse.pick ? camUse.pick : magicStep(s) || (s === ST.CAMPUS && SHOW_SCENE.presenterMirror) ? 'user' : 'environment'; }
+const camUse = { facing: 'environment', seq: 0, pick: '' };   // pick：発表者がボタンで選んだカメラ
+async function useCamera(facing, force = false) {
+  if ((camUse.facing === facing && !force) || !state.stream) return;
   camUse.facing = facing;
   const my = ++camUse.seq, set = (st) => {
-    state.stream = st; vis.mirror = facing === 'user';
+    const t = st.getVideoTracks()[0], q = t && t.getSettings ? t.getSettings() : {};
+    state.stream = st; vis.mirror = facing === 'user' && isFrontCamera(facing, q.facingMode, t && t.label);   // 内側を頼んでも後ろのカメラが開いたときは、鏡にしない
     ui.cam.style.transform = vis.mirror ? 'scaleX(-1)' : '';
     ui.cam.srcObject = st; ui.cam.play().catch(() => {});
     clearTracks(); lead.pick = null;   // 反転する前の場所が残らないようにする
@@ -1101,9 +1118,25 @@ async function useCamera(facing) {
       catch (e) { if (i >= 3 || my !== camUse.seq) throw e; await new Promise(ok => setTimeout(ok, 600 * i)); if (my !== camUse.seq) return; }
     }
     if (my !== camUse.seq) { st.getTracks().forEach(t => t.stop()); return; }   // 待っている間に、もう一度切り替わった
+    if (camUse.pick === facing) {   // ボタンで選んだのに違うカメラが開いたら、名前で探して開き直す
+      const t = st.getVideoTracks()[0], front = facing === 'user';
+      if (isFrontCamera(facing, t.getSettings().facingMode, t.label) !== front) {
+        const d = (await navigator.mediaDevices.enumerateDevices()).find(v => v.kind === 'videoinput' && v.label && !/\bIR\b/.test(v.label) && isFrontCamera(front ? 'environment' : 'user', '', v.label) === front);
+        if (d) { st.getTracks().forEach(x => x.stop()); st = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: d.deviceId } }, audio: false }); }
+        if (my !== camUse.seq) { st.getTracks().forEach(x => x.stop()); return; }
+      }
+    }
     set(st);
   } catch (e) { if (my === camUse.seq) { camUse.facing = null; reportError('カメラの切り替え', e); showMsg('カメラを切り替えられませんでした', 4000); } }   // null：次の段階へ進んだときに、もう一度試す
 }
+
+// 発表者：魔法の練習・ボス戦で、内側と後ろのカメラを切り替える（ボタンか C キー）
+function flipCamera() {
+  if (PARAM_AUDIENCE || state.mode !== 'present' || !magicStep(pres.step) || !state.stream) return;
+  camUse.pick = vis.mirror ? 'environment' : 'user'; useCamera(camUse.pick, true);
+  showMsg(camUse.pick === 'user' ? '内側のカメラ：画面の前に立って魔法を使います' : '後ろのカメラ：端末を持って、手を前に出して魔法を使います', 3500);
+}
+$('btnCam').addEventListener('click', flipCamera);
 
 const noseOf = (t) => t.p && t.p.nose;
 // その人が代表者らしいかの点数（0〜1）。顔の見分け（顔認証のデータ）は使わない
@@ -1157,7 +1190,7 @@ const MAGIC_SCENE = {
   sparks: 90, sparksLow: 30,     // 魔法陣から散る光の粒の数（重い端末では少なくする）
   slowFrame: 0.04,    // 1コマの描画の平均がこの秒数を超えたら、重い端末とみなす
   keepMs: 500,        // 持ち主の判定が一瞬とぎれても、同じ手とみなす長さ（ミリ秒）
-  ownHand: 0.1,       // 手の大きさ（映像の長い辺の何倍か）がこれより大きければ、スマホを持つ人自身の手とみなす
+  ownHand: 0.075,       // 手の大きさ（映像の長い辺の何倍か）がこれより大きければ、スマホを持つ人自身の手とみなす
   // 練習の的。distance：正面の何m先か、y：目の高さから何m上か、radius：半径（m）。mirror：鏡の画面（Surface）で出す場所（画面の何倍か）
   target: { distance: 7, y: 2.3, radius: 0.95, mirror: { x: 0.83, y: 0.34 } },
   shieldMax: 0.44,    // バリアの半径の上限（画面の短い辺の何倍か）
@@ -2163,7 +2196,7 @@ function feedHand(lm, own, side, name, seen, now) {
   const vr = videoRect(); if (!vr) return;
   let x = 0, y = 0; for (const i of [0, 5, 9, 13, 17]) { x += lm[i].x / 5; y += lm[i].y / 5; }
   x = vr.x + x * vr.w; y = vr.y + y * vr.h;
-  const mine = own || !!vis.mirror; let h = null, bd = Math.max(200, Math.min(fx.width, fx.height) * 0.4);
+  const mine = own || !!vis.mirror; let h = null, bd = Math.max(240, Math.min(fx.width, fx.height) * 0.65);   // 手を上から下へ大きく動かしても、同じ手として追う
   for (const o of battle.hands) { if (seen.has(o) || o.mine !== mine) continue; const d = Math.hypot(o.tx - x, o.ty - y); if (d < bd) { bd = d; h = o; } }
   if (!h) { h = { x, y, size: 0, mine, vote: 0, palms: 0, caster: makeCaster(), fade: 0 }; battle.hands.push(h); }
   seen.add(h);
@@ -2171,11 +2204,11 @@ function feedHand(lm, own, side, name, seen, now) {
   const r = readHand(lm, { w: ui.cam.videoWidth || 1, h: ui.cam.videoHeight || 1, side: Math.abs(h.vote) < 0.3 ? 0 : Math.sign(h.vote), mirror: vis.mirror, palmIsEnemy: !own, hint: name });
   const size = Math.max(20, r.size * vr.w / (ui.cam.videoWidth || vr.w));
   Object.assign(h, { tx: x, ty: y, tsize: size, lastSeen: now, pose: r.pose, facing: r.facing }); if (!h.size) h.size = size;
-  // バリア用：手のひらを相手へ向けているか（真横でなければよい）
-  h.palms = r.pose === 'enemy' || (r.pose === 'open' && r.facing > -0.1) ? h.palms + 1 : 0;
+  // バリア用：手を開いているか（向きは問わない）
+  h.palms = r.open ? h.palms + 1 : 0;
   if (mine && h.palms >= BATTLE.gesture.frames) { battle.palmAt = now; battle.palm = h; }
   if (mine && (battle.pressed || battle.me.player.hp <= 0)) { h.caster.reset(); return; }   // バリアのボタンを押している間と、休んでいる間は、魔法を出さない
-  for (const e of h.caster.feed(r.pose, now)) {
+  for (const e of h.caster.feed(r.can, now)) {
     const S = BATTLE.spells[e.spell];
     if (e.type === 'step') { h.pulse = now; burstSparks(x, y, S.hue, 0.25); if (mine) sfx('step' + e.stage); }
     else if (e.type === 'cancel') magic.effects.push({ x, y, r: size, color: '#94a3b8', start: now - 900 });
@@ -2439,7 +2472,7 @@ function updateBattleUi() {
   if (key === battle.ui) return; battle.ui = key;
   const b = $('btnBarrier'); b.style.display = on ? 'flex' : 'none'; b.className = look;
   b.innerHTML = left > 0 ? `<b>${Math.ceil(left)}</b><small>割れた</small>` : `<b>🛡</b><small>${B.on ? '防御中' : battle.pressed ? '手のひらを<br>相手へ' : '押して<br>バリア'}</small>`;
-  $('btnGuide').style.display = on ? 'block' : 'none'; $('spellGuide').style.display = on && reading ? 'block' : 'none';
+  $('btnGuide').style.display = on ? 'block' : 'none'; $('btnCam').style.display = on && !PARAM_AUDIENCE ? 'block' : 'none'; $('spellGuide').style.display = on && reading ? 'block' : 'none';
 }
 {
   const b = $('btnBarrier'), press = (v) => { battle.pressed = v; };
@@ -2492,7 +2525,8 @@ function magicHands(hands, sides, names) {
     const own = !vis.mirror && size > long * MAGIC_SCENE.ownHand && (!shoulder || size > shoulder * 0.55);   // 映っている人の体に比べて大きすぎる手は、手前にある自分の手
     if (!own) {
       const old = magic.mine.find(m => Math.hypot(m.x - lm[0].x, m.y - lm[0].y) < 0.13);
-      if (!ready || (owner ? owner !== who : !old)) return;
+      const alone = vis.mirror && !ready && size > long * MAGIC_SCENE.ownHand;   // 内側のカメラに、体が映らず手だけが大きく映っている
+      if (!alone && (!ready || (owner ? owner !== who : !old))) return;
       if (old) Object.assign(old, { x: lm[0].x, y: lm[0].y, at: owner ? now : old.at }); else magic.mine.push({ x: lm[0].x, y: lm[0].y, at: now });
     }
     feedHand(lm, own, sides[i], names[i], seen, now);
@@ -2808,7 +2842,7 @@ function detectPeople() {
     const handsActive = now - vis.lastHandsAt < 800;
     let seq;
     if (vis.palmMode || (state.mode === 'present' && pres.step === ST.CAMPUS)) seq = ['g'];   // 手のひらにAR・VRを出す段階は、手だけを認識する
-    else if (handsActive) seq = ['g', 'p', 'g'];
+    else if (handsActive) seq = state.mode === 'present' && magicStep(pres.step) ? ['g', 'g', 'g', 'p'] : ['g', 'p', 'g'];   // 魔法の段階は、手の動きに遅れないよう手をさらに多くする
     else seq = ['p', 'g'];
     const job = seq[vis.tick % seq.length];
     if (job === 'g') runGesture(now); else runPose(now);
@@ -4937,6 +4971,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'r' || e.key === 'R') recenter();
   else if (e.key === 'q' || e.key === 'Q') showQR();
   else if (e.key === 'b' || e.key === 'B') skipBoss();
+  else if (e.key === 'c' || e.key === 'C') flipCamera();
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); trimAudio(e.key === 'ArrowUp' ? 0.05 : -0.05); }
 });
 

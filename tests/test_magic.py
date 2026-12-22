@@ -14,7 +14,7 @@ JS = r"""
   const results = [], ok = (name, cond, info = '') => results.push([name, !!cond, String(info)]);
   // ----- 手の模型：右手を、甲をカメラに向けて指を上にした形で作り、曲げて・回して21個の点にする -----
   let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5;
-  function hand(shape, { palm = false, turn = 0, tilt = 0, left = false, noise = 0, w = 720, h = 1280, scale = 260 } = {}) {
+  function hand(shape, { palm = false, turn = 0, tilt = 0, left = false, noise = 0, pitch = 0, slack = 0, persp = 0, w = 720, h = 1280, scale = 260 } = {}) {
     const bend = { open: [0, 0, 0, 0], fist: [1, 1, 1, 1], thumb: [1, 1, 1, 1], two: [0, 0, 1, 1], victory: [0, 0, 1, 1], point: [0, 1, 1, 1], pinch: [.62, .62, 0, 0], horns: [0, 1, 1, 0], three: [0, 0, 0, 1] }[shape];
     const base = [[-.28, -.95], [-.05, -1], [.17, -.93], [.36, -.8]], spread = shape === 'victory' ? [-.3, .3, 0, 0] : shape === 'two' ? [.03, -.03, 0, 0] : [-.16, -.03, .1, .24], len = [[.42, .26, .22], [.47, .3, .23], [.43, .28, .22], [.33, .2, .19]];
     const p = [[0, 0, 0]];
@@ -22,18 +22,20 @@ JS = r"""
     for (const t of th) p.push(t);
     base.forEach(([x, y], f) => {
       let a = 0; const q = [x, y, 0]; p.push([...q]);
-      const steps = bend[f] === 1 ? [1.45, 1.75, 1.1] : bend[f] ? [.9, .9, .5] : [.05, .06, .05];
+      const steps = bend[f] === 1 && slack ? [1.45 - slack * .6, 1.75 - slack * .9, 1.1 - slack * .5] : bend[f] === 1 ? [1.45, 1.75, 1.1] : bend[f] ? [.9, .9, .5] : [.05, .06, .05];
       steps.forEach((s, i) => { a += s; q[0] += Math.sin(spread[f]) * len[f][i] * Math.cos(a); q[1] -= Math.cos(spread[f]) * len[f][i] * Math.cos(a); q[2] += len[f][i] * Math.sin(a); p.push([...q]); });
     });
     if (shape === 'pinch') { const t = [(p[8][0] + p[12][0]) / 2, (p[8][1] + p[12][1]) / 2, (p[8][2] + p[12][2]) / 2 - .05]; p[4] = t; p[3] = [t[0] - .12, t[1] + .2, t[2] * .8]; }
     if (shape === 'thumb') {   // 親指を立てる：手を横に倒し、親指だけを上へ
-      p[1] = [-.25, -.2, .05]; p[2] = [-.45, -.42, .06]; p[3] = [-.72, -.48, .05]; p[4] = [-.98, -.5, .04]; turn += Math.PI / 2;
+      p[1] = [-.25, -.2, .05]; p[2] = [-.45, -.42, .06]; p[3] = [-.72, -.48, .05]; p[4] = [-.98, -.5, .04]; turn += (left !== palm ? -1 : 1) * Math.PI / 2;
     }
     return p.map(([x, y, z]) => {
       if (left) x = -x;
       if (palm) { x = -x; z = -z; }
       { const c = Math.cos(tilt), s = Math.sin(tilt); [x, z] = [x * c - z * s, x * s + z * c]; }
+      { const c = Math.cos(pitch), s = Math.sin(pitch); [y, z] = [y * c - z * s, y * s + z * c]; }   // 指先を奥・手前へ倒す
       { const c = Math.cos(turn), s = Math.sin(turn); [x, y] = [x * c - y * s, x * s + y * c]; }
+      if (persp) { const k = 1 / (1 + z * persp); x *= k; y *= k; }   // 近い所ほど大きく映る
       return { x: (w * .5 + x * scale) / w + rnd() * noise, y: (h * .55 + y * scale) / h + rnd() * noise, z: z * scale / w + rnd() * noise };
     });
   }
@@ -57,9 +59,9 @@ JS = r"""
   ok('左右が分からない手は「相手へ」にしない', read('open', {}, { side: 0 }) === 'open');
   // 取り違え
   ok('チョキは、そろえた2本指にしない', read('victory') === 'none', read('victory'));
-  ok('人差し指だけでは何も始まらない', read('point') === 'none');
+  ok('人差し指だけでは何も始まらない', read('point') === 'none', read('point'));
   ok('人差し指と小指（きつね・角）は水魔法にしない', read('horns') === 'none');
-  ok('3本指は何でもない', read('three') === 'none');
+  ok('3本指が開いていれば、開いた手とみなす', readHand(hand('three'), { ...V, side: 1 }).open);
   ok('横向きの2本指は上でも下でもない', read('two', { turn: Math.PI / 2 }) === 'none');
   ok('グッドを下に向けたら（親指が下）グッドではない', read('thumb', { turn: Math.PI }) !== 'thumb', read('thumb', { turn: Math.PI }));
   // 点がゆれても読める割合
@@ -80,22 +82,46 @@ JS = r"""
   ok('下を飛ばすと出ない', play([['up', .5], ['enemy', 1]]).cast === '');
   ok('下→上の逆順では出ない', play([['down', .5], ['up', .5], ['enemy', .5]]).cast === '');
   ok('つまむ形を飛ばすと出ない', play([['self', .5], ['enemy', 1]]).cast === '');
-  ok('最後に手のひらを自分へ向けたままなら出ない', play([['thumb', 1.3], ['fist', .4], ['self', 1]]).cast === '');
   ok('自分側から手を返しても、爆発は出る', play([['thumb', 1.3], ['fist', .4], ['self', .5], ['open', .2], ['enemy', .4]]).cast === 'boom');
   ok('手のひらだけでは何も出ない', play([['enemy', 3]]).cast === '');
-  ok('途中で3秒より長く止まるとやり直し', (() => { const r = play([...BOOM.slice(0, 3), ['none', 3.4], ['enemy', .5]]); return r.cast === '' && r.ev.some(e => e.type === 'cancel'); })());
-  ok('手が1秒消えるとやり直し', play([['up', .5], ['down', .5], [null, 1], ['enemy', .5]]).cast === '');
-  ok('手が0.5秒消えただけなら続く', play([['up', .5], ['down', .5], [null, .5], ['enemy', .5]]).cast === 'wind');
+  ok('途中で5秒より長く止まるとやり直し', (() => { const r = play([...BOOM.slice(0, 3), ['none', 5.4], ['enemy', .5]]); return r.cast === '' && r.ev.some(e => e.type === 'cancel'); })());
+  ok('手が2秒消えるとやり直し', play([['up', .5], ['down', .5], [null, 2], ['enemy', .5]]).cast === '');
+  ok('手が1.2秒消えただけなら続く', play([['up', .5], ['down', .5], [null, 1.2], ['enemy', .5]]).cast === 'wind');
   ok('途中で別の魔法に変えたら、変えた方だけ出る', play([['thumb', 1.3], ...WIND]).cast === 'wind');
   ok('手を開いたままでも、1回しか出ない', play([...WIND, ['enemy', 3]]).cast === 'wind');
-  ok('続けて3つ出せる', play([...BOOM, ...WIND, ...WATER]).cast === 'boom,wind,water');
+  ok('続けて3つ出せる', play([...BOOM, ...WIND, ['none', 1], ...WATER]).cast === 'boom,wind,water');
   ok('1回だけの見まちがいでは進まない', play([['up', .1], ['none', .2], ['down', .1], ['enemy', .5]]).cast === '');
   // 点の並びから、形の読み取りと順番を通しで
-  const full = (list, o = {}) => play(list.map(([s, sec, q]) => [s === null ? null : readHand(hand(s, { noise: .006, ...q }), { ...V, side: 1, ...o }).pose, sec])).cast;
+  const full = (list, o = {}) => play(list.map(([s, sec, q]) => [s === null ? null : readHand(hand(s, { noise: .006, ...q }), { ...V, side: 1, ...o }).can, sec])).cast;
   ok('通し：爆発', full([['thumb', 1.3], ['fist', .4], ['open', .4]]) === 'boom');
   ok('通し：風', full([['two', .4], ['two', .2, { turn: Math.PI / 2 }], ['two', .4, { turn: Math.PI }], ['open', .4]]) === 'wind');
   ok('通し：水', full([['open', .5, { palm: true }], ['pinch', .4], ['open', .4]]) === 'water');
   ok('通し：チョキでは風が出ない', full([['victory', .4], ['victory', .4, { turn: Math.PI }], ['open', .4]]) === '');
+
+  // カメラの向き・左右の取り違えがあっても出る（12/23に、Surfaceの後ろカメラで手のひらが逆に読まれた不具合）
+  const SP = { boom: [['thumb', 1.2], ['fist', .4], ['open', .4]], wind: [['two', .5], ['two', .4, { turn: Math.PI }], ['open', .4]], water: [['open', .6, { palm: true }], ['pinch', .4], ['open', .4]] };
+  for (const [k, seq] of Object.entries(SP)) for (const [n, o] of [['後ろのカメラを内側とまちがえた', { mirror: true, palmIsEnemy: true }], ['左右を逆に読んだ', { side: -1 }], ['左右が分からない', { side: 0 }]]) ok(`${n}ときも出る：${k}`, full(seq, o) === k, full(seq, o));
+  // くずれた形・傾いた手・粗い認識でも出る割合。slack：指の曲げが甘い、pitch：指先が奥や手前を向く、persp：近いほど大きく映る
+  const messy = (k, o = {}, drop = .2) => {
+    let good = 0, wrong = 0;
+    for (let i = 0; i < 100; i++) {
+      const c = makeCaster(), got = [], base = { tilt: rnd() * .9, slack: (rnd() + .5) * .5, persp: .15, left: rnd() > 0, noise: .008, ...o }; let t = 1000;
+      for (const [s, sec, q = {}] of [...SP[k], ['open', .5]]) for (let j = 0; j < sec * 8; j++) {
+        t += 125; if (rnd() + .5 < drop) continue;
+        const w = { ...base, palm: q.palm, turn: rnd() * .5 + (q.turn || 0), pitch: rnd() * .7 + (q.turn ? o.down || 0 : 0) };
+        got.push(...c.feed(readHand(hand(s, w), { ...V, side: 1 }).can, t).filter(e => e.type === 'cast').map(e => e.spell));
+      }
+      if (got[0] === k) good++; else if (got.length) wrong++;
+    }
+    return [good, wrong];
+  };
+  for (const k in SP) { const [n, w] = messy(k); ok(`くずれた手・2割見失っても出る：${k}`, n >= 90 && w <= 5, `出た ${n}/100 別の魔法 ${w}/100`); }
+  for (const a of [.6, -.6, 1, -1]) { const [n, w] = messy('wind', { down: a }); ok(`下向きの指が前後へ${Math.round(a * 57)}度倒れていても風が出る`, n >= 85, `出た ${n}/100 別の魔法 ${w}/100`); }
+  // ふつうの動きでは出ない
+  { const v = full([['open', 1], ['fist', 1], ['open', 1], ['fist', 1], ['open', 1]]); ok('手を開いたり握ったりしただけでは出ない', v === '', v); }
+  ok('手を開いたままでは出ない', full([['open', 6]]) === '');
+  ok('カメラの判定：答えがあればそれに従う', isFrontCamera('user', 'environment', '') === false && isFrontCamera('environment', 'user', '') === true);
+  ok('カメラの判定：答えがなければ名前で決める', isFrontCamera('user', '', 'Surface Camera Rear') === false && isFrontCamera('user', '', 'Surface Camera Front') === true && isFrontCamera('user', '', 'USB Camera') === true);
 
   // ----- 3. 待ち時間と回復 -----
   { const b = makeSpellBook(), r1 = b.tryCast('boom', 1000), r2 = b.tryCast('boom', 5900), r3 = b.tryCast('boom', 6000);
