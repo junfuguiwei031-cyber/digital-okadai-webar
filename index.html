@@ -62,6 +62,8 @@
   #credit a { color: #93c5fd; }
   #cam { transition: opacity 1s; }
   #standby { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none; width: min(88vw, 460px); text-align: center; padding: 18px; }
+  #movieFlat { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 4; display: none; }
+  #movieNote { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none; width: min(86vw, 420px); text-align: center; padding: 22px; font-size: 21px; font-weight: 700; line-height: 1.7; }
   #faceText { font-size: 19px; font-weight: 700; line-height: 1.6; }
   #btnFace { padding: 20px; font-size: 21px; background: #ca8a04; }
   #bgmRow { margin-top: 12px; font-size: 13px; color: #cbd5e1; word-break: break-all; }
@@ -124,6 +126,8 @@
 </div>
 
 <div id="credit">キャンパス模型　建物：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>／航空写真：出典 <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院ウェブサイト</a>（地理院タイル（空中写真）を加工して作成）</div>
+<video id="movieFlat" playsinline></video>
+<div id="movieNote" class="panel">🥽 VRの世界を上映中<br>前の画面を見てください</div>
 <div id="msg" class="panel"></div>
 <div id="err" class="panel" style="position:fixed;left:8px;right:8px;bottom:120px;z-index:9;display:none;font-size:12px;color:#fca5a5;white-space:pre-wrap;max-height:30vh;overflow:auto"></div>
 
@@ -185,7 +189,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-23-easy3';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-23-movie1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -473,6 +477,18 @@ const SHOW_SCENE = {
   presenterMirror: true,   // 発表者の端末は内側のカメラ（鏡）を使う。false で外側のカメラ
 };
 
+// ===== シーン2「VRの世界」（ゴーグルで見る映像）の設定 =====
+// headset：ゴーグル用。前方180°の立体映像（左半分＝左目、右半分＝右目）。flat：発表者用。音と、予備の平面版
+// 映像のファイルは movie/ に置く。1つ100MBを超えると GitHub に置けない
+const VR_MOVIE = {
+  headset: 'movie/one_ball_vr180_lr.mp4',
+  flat: 'movie/one_ball_flat.mp4',
+  length: 50.4,      // 映像の長さ（秒）
+  openSec: 1.2,      // VRの板から円が広がって、周りが全部映像になるまで。広がりきってから映像が動き出す
+  closeSec: 1.2,     // 終わったあと、現実に戻るまで
+  popSec: 1.3,       // 次の「ARとは②」で、VRの板をもう一度見せてから、はじけて消すまで
+};
+
 // ===== シーン2「ARとは①」のARとVRの切り替えの設定 =====
 const VR_SCENE = {
   holdSec: 0.5,      // 板が乗った手を、何秒握り続けたら切り替えるか
@@ -749,6 +765,7 @@ function updateHud() {
         : !PARAM_ROOM ? 'スマホを動かして、周りを見回してみてください（このQRには部屋の番号がないため同期しません）'
         : `${sync.why || '発表者を探しています…'}（部屋 ${PARAM_ROOM}）`)
       : `プレゼンモード：${PRES_STEPS[pres.step].name}　${sync.status}${boss.on ? `　参加 ${Object.keys(boss.players).length}人　攻撃の中継：${boss.relayHits ? 'OK' : boss.relayHits === false ? '未設定' : '待機'}` : ''}`;
+    if (pres.step === ST.MOVIE && !PARAM_AUDIENCE) { const t = movieTime(); ui.nearest.textContent += `　${movieStateText() || (t < VR_MOVIE.length ? `映像 ${Math.max(0, Math.floor(t))} / ${Math.round(VR_MOVIE.length)}秒　V：この画面にも映す` : '映像は終わりました')}`; }
     ui.status.textContent = vis.status === 'loading' ? '人物モード準備中…' : vis.enabled ? `人物 ${vis.persons.length}人` : '人物モード OFF';
     ui.status2.textContent = (pres.dragLook ? '向きセンサーなし：ドラッグで見回せます' : `向き：${state.orient.source}`) + `${clock.off == null ? '' : `　時計の補正 ${(clock.off / 1000).toFixed(2)}秒`}　${APP_VERSION}`;
     return;
@@ -2658,7 +2675,7 @@ function updatePalm(lm, name, seen, always = false) {
   // 水晶：手を開いたら出す・閉じたら消す ／ AR・VRの板：グー以外なら出す・グーのときだけ消す
   const open = always ? !fist : shape.extended >= 4;
   // 「ARとは①」では、握ると世界が切り替わるので、握っても板を消さない
-  const closed = vis.palmMode === 'arvr' ? false : always ? fist : shape.extended <= 1;
+  const closed = vis.palmMode === 'arvr' || vis.palmMode === 'vr' ? false : always ? fist : shape.extended <= 1;
   const now = performance.now();
   let pm = null, bd = 220;
   for (const p of palms) { if (seen.has(p)) continue; const d = Math.hypot(p.cx - cx, p.cy - cy); if (d < bd) { bd = d; pm = p; } }
@@ -2678,7 +2695,7 @@ function updatePalm(lm, name, seen, always = false) {
   return pm;
 }
 // AR・VRの文字を出す段階で、どの手に何を出すかを決める
-// 'ar'の段階ではVRは出さない
+// 'ar'の段階ではVRは出さない。'vr'の段階ではARは出さない
 function assignPalmKinds() {
   if (!vis.palmMode) { for (const p of palms) p.want = 'crystal'; return; }
   const now = performance.now();
@@ -2693,7 +2710,8 @@ function assignPalmKinds() {
   // 握っている途中の手は、画面の反対側へ動いても板を変えない（もう片方の手は、残りの板にする）
   const held = live.find(p => p.gripAt && (p.kind === 'AR' || p.kind === 'VR'));
   if (held && live.length <= 2) for (const p of live) p.want = p === held ? held.kind : held.kind === 'AR' ? 'VR' : 'AR';
-  if (vis.palmMode === 'ar') for (const p of palms) if (p.want === 'VR') p.want = null;
+  const hide = vis.palmMode === 'ar' ? 'VR' : vis.palmMode === 'vr' ? 'AR' : null;
+  if (hide) for (const p of palms) if (p.want === hide) p.want = null;
 }
 
 function spawnPalm(pm) {
@@ -3150,6 +3168,8 @@ const PRES_STEPS = [
   { name: 'スタンバイ（カメラ映像のみ）' },
   { name: 'タイトルが現れる' },
   { name: 'ARとは①（右手を握るとVR、左手を握るとAR）' },
+  { name: 'VRとは（ARが消えてVRだけ残る）' },
+  { name: 'VRの世界（ゴーグルで見る映像）' },
   { name: 'ARとは②（VRが消えてARだけ残る）' },
   { name: '魔法の練習（3つの魔法・バリア・パリィ）' },
   { name: 'ボス戦（桃Shadow → ロード・ビレッジ-オリジン）' },
@@ -3157,13 +3177,13 @@ const PRES_STEPS = [
   { name: 'フィナーレ' }
 ];
 // 段階の番号（段階を足すときはここと PRES_STEPS をそろえて直す）
-const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, ARONLY: 3, MAGIC: 4, BOSS: 5, CAMPUS: 6, FINALE: 7 };
+const ST = { STANDBY: 0, TITLE: 1, ARVR: 2, VRONLY: 3, MOVIE: 4, ARONLY: 5, MAGIC: 6, BOSS: 7, CAMPUS: 8, FINALE: 9 };
 // 人や手を認識する段階（手のひらにAR・VRを出す段階は palmModeFor で別に決める）
 // 魔法とバリアを使う段階（練習・ボス戦）
 function magicStep(s) { return s === ST.MAGIC || s === ST.BOSS; }
 function peopleStep(s) { return magicStep(s); }
-// その段階で手のひらに出すもの：'arvr'＝左の手にAR・右の手にVR、'ar'＝ARだけ、null＝水晶（人物モード）
-function palmModeFor(s) { return s === ST.ARVR ? 'arvr' : s === ST.ARONLY ? 'ar' : null; }
+// その段階で手のひらに出すもの：'arvr'＝左の手にAR・右の手にVR、'vr'＝VRだけ、'ar'＝ARだけ、null＝水晶（人物モード）
+function palmModeFor(s) { return s === ST.ARVR ? 'arvr' : s === ST.VRONLY ? 'vr' : s === ST.ARONLY ? 'ar' : null; }
 
 function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return x >= 1 ? 1 : 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
 
@@ -3678,6 +3698,7 @@ function buildPresentation() {
   buildFx();
   buildArVrLabels();
   buildVr();
+  buildMovie(); loadMovie();
   buildShowModels();
   buildTitleScene();
 }
@@ -4325,6 +4346,7 @@ function goStep(i, elapsed = 0) {
   if ((newPalmMode === null) !== (vis.palmMode == null)) clearPalms();
   vis.palmMode = newPalmMode;
   if (newPalmMode) { clearTracks(); vis.persons = []; vis.hasMask = false; }   // 手だけを認識する段階では、前に認識した人の形を残さない
+  if (s !== prev) changeMovieStage(s, prev);
   if (s !== prev && (magicStep(s) || magicStep(prev))) changeMagicStage(s, prev);
   if (s !== prev && (s === ST.CAMPUS || prev === ST.CAMPUS)) changeTurnStage(s === ST.CAMPUS);
   if (prev === ST.BOSS && s !== ST.BOSS) stopBoss();
@@ -4367,6 +4389,7 @@ function updatePresentation() {
   updateTitleScene(dt, now);
   updateArVr(dt, now);
   updateVr();
+  updateMovie();
   updateFinale();
   updateFx(dt);
 }
@@ -4577,7 +4600,7 @@ function updateFinale() {
 // ===== 「ARとは」の段階のAR・VRの文字（空間に浮かべる板）=====
 // ゴーグル：手が見えていれば手のひらの上に乗る。見えなければ正面の左右に浮かぶ
 // スマホ：手のひらの文字は画面に重ねて出す（renderPalms）。手のひらに出ていない文字だけ正面の左右に浮かべる
-const arvr = { labels: {} };
+const arvr = { labels: {}, flashUntil: 0 };
 function buildArVrLabels() {
   for (const kind of ['AR', 'VR']) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: arvrTexture(kind), transparent: true, depthTest: false, depthWrite: false }));
@@ -4633,11 +4656,12 @@ function updateArVr(dt, now) {
   }
   for (const kind of ['AR', 'VR']) {
     const L = arvr.labels[kind];
-    let want = kind === 'AR' ? (s === ST.ARVR || s === ST.ARONLY) : s === ST.ARVR;
+    const flash = s === ST.ARONLY && performance.now() < arvr.flashUntil;   // 「VRの世界」のあとは、VRの板を一度見せてから消す
+    let want = kind === 'AR' ? (s === ST.ARVR || s === ST.ARONLY) : (s === ST.ARVR || s === ST.VRONLY || flash);
     // スマホでその文字が手のひらに出ているときは、浮かべる方は隠す
     if (!inXR && want && palms.some(p => p.obj && !p.removing && p.kind === kind)) want = false;
-    // VRが消えるとき（ARだけの段階に進んだとき）は、はじけて消える
-    if (L.wanted && !want && kind === 'VR' && s === ST.ARONLY && L.k > 0.5) fxPlay('vanish', L.sprite.position.clone(), inXR ? 0.5 : 1);
+    // VRが消えるとき（ARだけの段階）と、ARが消えるとき（VRだけの段階）は、はじけて消える
+    if (L.wanted && !want && s === (kind === 'VR' ? ST.ARONLY : ST.VRONLY) && L.k > 0.5) fxPlay('vanish', L.sprite.position.clone(), inXR ? 0.5 : 1);
     L.wanted = want;
     L.k = want ? Math.min(1, L.k + dt * 3) : Math.max(0, L.k - dt * 4);
     L.sprite.visible = L.k > 0.001;
@@ -4787,6 +4811,143 @@ function updateVr() {
   }
 }
 
+// ===== シーン2「VRの世界」：ゴーグルで見る立体映像 =====
+// 立体の映像はゴーグルだけ、音と平面版は発表者だけが読み込む。参加者のスマホは何も読み込まず、案内だけを出す
+// 進み具合は、段階が始まった時刻（pres.stepAt）だけで決まる。途中から入っても続きから見える
+const IS_HEADSET = /OculusBrowser/i.test(UA) || params.get('headset') === '1';   // &headset=1：PCで試すとき用
+const movie = { kind: IS_HEADSET ? 'headset' : PARAM_AUDIENCE ? null : 'flat', video: null, loading: false, failed: false, progress: 0,
+  mesh: null, u: null, openAt: 0, leaveAt: 0, flatOn: false, tryAt: 0, seekAt: 0, starting: false, texVer: -1, texAt: 0 };
+function movieReady() { return !!movie.video && movie.video.readyState >= 2; }
+function movieTime() { return (Date.now() - pres.stepAt) / 1000 - VR_MOVIE.openSec; }   // 映像の何秒目か（マイナス＝円が広がっている間）
+function movieShown() { return !!movie.mesh && movie.mesh[0].visible; }
+
+function buildMovie() {
+  if (movie.kind !== 'headset') return;
+  camera.layers.enable(1);   // ゴーグルの表示を始める前の、ふつうの画面には左目の絵を出す
+  const geo = new THREE.SphereGeometry(500, 48, 32);
+  movie.u = { uMap: { value: null }, uCenter: { value: new THREE.Vector3(0, 0, -1) }, uAngle: { value: 0 }, uInside: { value: 1 }, uYaw: { value: 0 } };
+  // three.js の約束：層1は左目だけ、層2は右目だけに映る
+  movie.mesh = [0, 1].map(eye => {
+    const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+      uniforms: { ...movie.u, uEye: { value: eye } }, side: THREE.BackSide, transparent: true, depthTest: false, depthWrite: false,
+      vertexShader: 'varying vec3 vD; void main() { vD = mat3(modelMatrix) * position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      // 見ている向きから、映像のどこを出すかを求める。前方180°だけに絵があり、後ろは黒
+      fragmentShader: `varying vec3 vD; uniform sampler2D uMap; uniform vec3 uCenter; uniform float uAngle; uniform float uInside; uniform float uYaw; uniform float uEye;
+        void main() {
+          vec3 w = normalize(vD);
+          float c = cos(uYaw), s = sin(uYaw);
+          vec3 d = vec3(c * w.x - s * w.z, w.y, s * w.x + c * w.z);   // 正面の向きの分だけ戻す
+          float lon = atan(d.x, -d.z) / 3.14159265, lat = asin(clamp(d.y, -1.0, 1.0)) / 3.14159265;
+          vec2 uv = vec2(clamp(lon + 0.5, 0.001, 0.999) * 0.5 + 0.5 * uEye, lat + 0.5);
+          vec3 col = texture2D(uMap, uv).rgb * (1.0 - smoothstep(0.485, 0.5, abs(lon)));
+          float a = acos(clamp(dot(w, uCenter), -1.0, 1.0)) - uAngle;
+          float inside = 1.0 - smoothstep(-0.02, 0.02, a);
+          float show = mix(1.0 - inside, inside, uInside);
+          float rim = uAngle > 0.001 && uAngle < 3.1 ? exp(-abs(a) * 28.0) : 0.0;
+          gl_FragColor = vec4(mix(col, vec3(0.75, 0.9, 1.0), rim), max(show, rim));   // 映像の色は、そのまま画面に出せる値で入っている
+        }`
+    }));
+    m.renderOrder = -19; m.frustumCulled = false; m.visible = false; m.layers.set(eye + 1); scene.add(m);
+    return m;
+  });
+}
+
+// 映像を丸ごと読み込んでおく（本番中に、通信のせいで止まらないようにするため）
+async function loadMovie() {
+  if (!movie.kind || movie.video || movie.loading || DEBUG_TITLE != null) return;
+  movie.loading = true; movie.progress = 0;
+  try {
+    const res = await fetch(VR_MOVIE[movie.kind]);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = Number(res.headers.get('content-length')) || 0, parts = [], reader = res.body.getReader();
+    for (let n = 0; ;) {
+      const { done, value } = await reader.read(); if (done) break;
+      parts.push(value); n += value.length; if (total) movie.progress = Math.min(1, n / total);
+    }
+    const v = movie.kind === 'flat' ? $('movieFlat') : document.createElement('video');
+    v.playsInline = true; v.preload = 'auto'; v.loop = false; v.muted = movie.kind === 'headset';
+    v.addEventListener('error', () => { movie.failed = true; movie.video = null; console.warn('VRの映像を再生できません', v.error && v.error.message); });
+    v.src = URL.createObjectURL(new Blob(parts, { type: 'video/mp4' })); v.load();
+    if (movie.kind === 'headset') {
+      const tex = new THREE.VideoTexture(v); tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+      movie.u.uMap.value = tex;
+    }
+    movie.video = v; movie.progress = 1; movie.failed = false;
+  } catch (e) { movie.failed = true; console.warn('VRの映像を読み込めません', VR_MOVIE[movie.kind], e); }
+  movie.loading = false;
+}
+function movieStateText() {
+  if (!movie.kind || (movieReady() && !movie.failed)) return '';
+  return movie.failed ? `映像を使えません（${VR_MOVIE[movie.kind]}）` : `映像の準備 ${Math.round(movie.progress * 100)}%`;
+}
+
+function changeMovieStage(s, prev) {
+  if (s <= ST.MOVIE) loadMovie();   // 前に読み込めなかったときは、もう一度試す
+  arvr.flashUntil = s === ST.ARONLY && prev === ST.MOVIE ? performance.now() + VR_MOVIE.popSec * 1000 : 0;
+  if (s === ST.VRONLY) ui.msg.style.display = 'none';   // 前の段階の案内が、残った板に重ならないように消す
+  if (s === ST.MOVIE) {
+    movie.openAt = 0; movie.leaveAt = 0; movie.flatOn = false; movie.tryAt = 0; movie.seekAt = 0;
+    if (movie.kind === 'flat') showMsg(movieStateText() || 'ゴーグルで映像が流れます。Vキーで、この画面にも映せます', 4000);
+  } else if (prev === ST.MOVIE) { movie.leaveAt = performance.now(); movie.flatOn = false; }
+}
+function toggleFlat() { if (pres.step === ST.MOVIE && movie.kind === 'flat') movie.flatOn = !movie.flatOn; }
+
+// 映像を t 秒の場所に合わせて流す。小さなずれは速さを少しだけ変えて直し、大きなずれだけ飛ばす
+function followMovie(v, t) {
+  const now = performance.now();
+  if (v.paused) {
+    if (movie.starting || now < movie.tryAt) return;
+    movie.starting = true; movie.tryAt = now + 1000; v.currentTime = t;
+    v.play().catch(e => console.warn('VRの映像を始められません', e)).finally(() => { movie.starting = false; });
+    return;
+  }
+  const late = t - v.currentTime;
+  if (Math.abs(late) > 0.5) { if (!v.seeking && now > movie.seekAt) { movie.seekAt = now + 1500; v.playbackRate = 1; v.currentTime = t; } }
+  else v.playbackRate = Math.abs(late) < 0.03 ? 1 : 1 + Math.max(-0.06, Math.min(0.06, late * 0.5));
+}
+
+function updateMovie() {
+  const here = pres.step === ST.MOVIE, v = movie.video, now = performance.now();
+  const t = here ? movieTime() : 0, end = VR_MOVIE.length, over = t >= end;
+  $('movieNote').style.display = here && !movie.kind && !over ? 'block' : 'none';
+  if (movie.kind === 'flat') $('movieFlat').style.display = here && movie.flatOn && !over ? 'block' : 'none';
+  if (v) {
+    const at = t + (movie.kind === 'flat' ? audioLead() : 0), last = Math.min(end, v.duration || end) - 0.1;
+    if (movie.kind === 'flat') v.muted = !bgm.on;
+    if (here && t >= 0 && at < last) followMovie(v, at);
+    else if (!v.paused && (!here || at > last + 0.3)) v.pause();
+    if (here && t < 0 && v.currentTime > 0.05 && !v.seeking) v.currentTime = 0;   // 2回目に流すときは、頭の絵から見せる
+  }
+  if (!movie.mesh) return;
+  // 円の広がり：入るときはVRの板から広がり、終わったとき・次へ進んだときは、正面から現実が広がる
+  if (here && !movie.openAt && !over && movieReady() && !v.seeking) {
+    movie.openAt = now;
+    const L = arvr.labels.VR, from = L && L.ready ? L.sprite.position : pres.root.localToWorld(new THREE.Vector3(0, 0, -2));
+    movie.u.uCenter.value.copy(from).sub(camera.position).normalize();
+  }
+  let show = false;
+  if (movie.openAt) {
+    const closing = here ? Math.max(0, t - end) / VR_MOVIE.closeSec : (now - movie.leaveAt) / 1000 / 0.6;
+    show = closing < 1;
+    if (closing > 0) {
+      if (movie.u.uInside.value) camera.getWorldDirection(movie.u.uCenter.value);
+      movie.u.uInside.value = 0; movie.u.uAngle.value = Math.PI * Math.pow(Math.min(1, closing), 1.6);
+    } else {
+      const k = clamp01((now - movie.openAt) / 1000 / VR_MOVIE.openSec);
+      movie.u.uInside.value = 1; movie.u.uAngle.value = k >= 1 ? 4 : Math.PI * Math.pow(k, 1.6);
+    }
+    movie.u.uYaw.value = pres.root.rotation.y;
+    if (!show && !here) movie.openAt = 0;
+  }
+  // 絵の更新の合図がブラウザから来ないことがあるので、0.1秒とだえたら自分で更新する
+  const tex = movie.u.uMap.value;
+  if (show && v && tex && !v.paused && v.readyState >= 2) {
+    if (tex.version !== movie.texVer) { movie.texVer = tex.version; movie.texAt = now; }
+    else if (now - movie.texAt > 100) tex.needsUpdate = true;
+  }
+  for (const m of movie.mesh) { m.visible = show; m.position.copy(camera.position); }
+}
+
 // VRの間は自分の手が見えないので、手の場所に光の印を出す。握っている間は、輪が満ちていく
 function drawHandMarks(ctx) {
   if (vis.palmMode !== 'arvr') return;
@@ -4865,7 +5026,7 @@ function drawXRPanel() {
     : sync.status;
   const nHands = xrPalms().length;
   ctx.font = '34px sans-serif'; ctx.fillStyle = '#cbd5e1';
-  ctx.fillText(pres.step === ST.ARVR && nHands ? '右手を握るとVR・別の景色、左手を握るとARに戻る' : `${syncText}　手 ${nHands}本　${APP_VERSION}`.slice(0, 48), 28, 142);
+  ctx.fillText(pres.step === ST.ARVR && nHands ? '右手を握るとVR・別の景色、左手を握るとARに戻る' : `${movieStateText() || syncText}　手 ${nHands}本　${APP_VERSION}`.slice(0, 48), 28, 142);
   P.tex.needsUpdate = true;
 }
 
@@ -4874,6 +5035,7 @@ function updateXR() {
   if (xr.frames % 20 === 1) drawXRPanel();
   // 状態表示の板：顔の向き（水平）の少し下・前に、ゆっくりついてくる
   const P = xr.panel; if (!P) return;
+  P.mesh.visible = !movieShown();   // 映像の間は、じゃまにならないように隠す
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion); fwd.y = 0;
   if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
   fwd.normalize();
@@ -4971,6 +5133,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'r' || e.key === 'R') recenter();
   else if (e.key === 'q' || e.key === 'Q') showQR();
   else if (e.key === 'b' || e.key === 'B') skipBoss();
+  else if (e.key === 'v' || e.key === 'V') toggleFlat();
   else if (e.key === 'c' || e.key === 'C') flipCamera();
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); trimAudio(e.key === 'ArrowUp' ? 0.05 : -0.05); }
 });
@@ -5120,7 +5283,7 @@ function realign() {
   const L = sync.last; if (!L || L.step !== pres.step || clock.off == null || L.clk == null) return;
   if (L.step === ST.TITLE) { const e = elapsedOf(L, true); if (ts.active && Math.abs(titleTime() - e) > 0.12) { startTitleScene(e); if (bgm.src) playBgm(e); } }
   else if (L.step === ST.BOSS) applyBossCode(L.hat, L.stepAt, lateOf(L, true));
-  else if (L.step === ST.FINALE) pres.stepAt = Date.now() - elapsedOf(L, true) * 1000;
+  else if (L.step === ST.FINALE || L.step === ST.MOVIE) pres.stepAt = Date.now() - elapsedOf(L, true) * 1000;
 }
 
 // 合図を受け取ったとき、その段階が始まってから何秒たっているかを求める
