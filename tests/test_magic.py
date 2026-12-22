@@ -1,4 +1,4 @@
-"""魔法・バリアの判定を試す。index.html から「判定」の範囲だけを取り出し、Chromium の中で動かす（カメラもネットも使わない）。
+"""魔法・バリア・ボスの攻撃の決まりを試す。index.html から「判定」の範囲と BOSS_SCENE だけを取り出し、Chromium の中で動かす（カメラもネットも使わない）。
 使い方: python tests/test_magic.py
 """
 import re
@@ -122,7 +122,24 @@ JS = r"""
   { const b = makeBarrier(); ok('出していなければ防げない', b.strike(1) === 'none'); }
 
   // ----- 5. 体力 -----
-  { const p = makePlayer(); let r; for (let i = 0; i < 5; i++) r = p.hurt(1000); ok('体力5。0になると5秒休み', r === 'down' && p.isDown(5900) && !p.isDown(6000)); ok('休んだあと全回復', !p.update(5900) && p.update(6000) && p.hp === 5); p.hurt(7000); ok('回復は上限まで', p.heal(1) === 1 && p.heal(1) === 0); }
+  { const p = makePlayer(); let r; for (let i = 0; i < 3; i++) r = p.hurt(1000); ok('体力3。0になると5秒休み', p.max === 3 && r === 'down' && p.isDown(5900) && !p.isDown(6000)); ok('休んだあと全回復', !p.update(5900) && p.update(6000) && p.hp === 3); p.hurt(7000); ok('回復は上限まで', p.heal(1) === 1 && p.heal(1) === 0); }
+  { const p = makePlayer(), r = p.hurt(0, 2), h = p.hp; ok('2ダメージで2減り、次の2ダメージで0（マイナスにはならない）', r === 'hurt' && h === 1 && p.hurt(1, 2) === 'down' && p.hp === 0); }
+
+  // ----- 6. ボス：体力・攻撃のダメージ・順番・間隔 -----
+  const S = BOSS_SCENE, K = S.attacks, n = 300;
+  ok('ボスの体力は人数×20', bossMaxHp(S, 1) === 20 && bossMaxHp(S, 7) === 140 && bossMaxHp(S, 30) === 600 && bossMaxHp(S, 0) === 20);
+  ok('攻撃のダメージ', [K.slashH, K.slashV, K.thunder, K.beam, K.orb].map(a => a.damage).join() === '1,2,1,2,2');
+  for (const id of ['momo', 'sontyou']) {
+    const B = S.bosses[id], P = makeAttackPlan('1700000000000:1', B, K), Q = makeAttackPlan('1700000000000:1', B, K), seq = Array.from({ length: n }, (_, k) => P.at(k)), kinds = seq.map(a => a.type), gaps = seq.slice(1).map((a, i) => a.t - seq[i].t), mean = gaps.reduce((a, b) => a + b) / gaps.length;
+    Q.find(200);   // 途中から参加した端末
+    ok(`${id}：どの端末でも同じ順番と時刻`, seq.every((a, k) => a.type === Q.at(k).type && a.t === Q.at(k).t));
+    ok(`${id}：ボス戦ごとに順番が変わる`, new Set(Array.from({ length: 20 }, (_, i) => { const R = makeAttackPlan(`${1700000000000 + i * 977}:1`, B, K); return Array.from({ length: 10 }, (_, k) => R.at(k).type).join(); })).size >= 15);
+    ok(`${id}：全部の攻撃がかたよらずに出る`, B.attacks.every(a => kinds.filter(k => k === a).length > n / B.attacks.length * .7), B.attacks.map(a => kinds.filter(k => k === a).length));
+    ok(`${id}：同じ攻撃は3回続かない`, !kinds.some((k, i) => i > 1 && k === kinds[i - 1] && k === kinds[i - 2]));
+    ok(`${id}：前の攻撃が終わってから次が来る`, gaps.every((g, i) => g >= attackLen(K[kinds[i]]) + B.gap[0] - 1e-9 && g <= attackLen(K[kinds[i]]) + B.gap[1] + 1e-9));
+    ok(`${id}：平均の間隔が前（5秒・6.2秒）より短い`, mean < 4, `平均 ${mean.toFixed(2)}秒 / 最短 ${Math.min(...gaps).toFixed(2)}秒`);
+    ok(`${id}：時刻から今の攻撃が分かる`, P.find(B.first - .01) === -1 && P.find(B.first) === 0 && seq.slice(0, 50).every((a, k) => P.find(a.t + .01) === k));
+  }
   return results;
 }
 """
@@ -131,11 +148,12 @@ JS = r"""
 def run():
     html = (ROOT / "index.html").read_text(encoding="utf-8")
     m = re.search(r"// ▼▼▼ .*?\n(.*?)// ▲▲▲ 判定ここまで", html, re.S)
-    assert m, "index.html に「判定」の範囲がありません"
+    boss = re.search(r"^const BOSS_SCENE = \{.*?^\};", html, re.S | re.M)
+    assert m and boss, "index.html に「判定」の範囲か BOSS_SCENE がありません"
     with sync_playwright() as p:
         b = p.chromium.launch()
         page = b.new_page()
-        page.add_script_tag(content=m.group(1))
+        page.add_script_tag(content=m.group(1) + boss.group(0))
         res = page.evaluate(JS)
         b.close()
     return res
