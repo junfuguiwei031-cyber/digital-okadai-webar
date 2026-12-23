@@ -46,7 +46,7 @@
   7. 魔法の練習：正面の的で、3つの魔法とバリアを練習する（下の「魔法とバリア」を参照）
   8. ボス戦：1戦目は桃Shadow、2戦目はロード・ビレッジ-オリジン（Lord Village origin）。全員の魔法で共通の体力を減らす（下の「ボス戦」を参照）
   9. キャンパス模型（津島キャンパス 1/1000）とマスコット：手のひらで回す（下の「キャンパス模型とマスコット」を参照）。6つの建物の名前と出典が出る
-  10. フィナーレ（部屋の大スクリーンへゆっくり近づき、約14秒で暗転する。部屋は仮のもの。`index.html` の `FINALE_SCENE.room` に GLB の場所を書くと差し替わる）
+  10. フィナーレ（部屋の大スクリーンへゆっくり近づき、約14秒で暗転する。部屋はテクガレの3Dモデル。場所と位置は `index.html` の `FINALE_SCENE.room` に書いてある。ひとつ前のキャンパスの段階で先に読み込み、読めないときは仮の部屋を出す）
   - 段階の番号はコードの `ST` にまとめてある。段階を足すときは `PRES_STEPS` と `ST` をそろえて直す
   - 段階の番号が変わったので、発表者と参加者は同じ版（画面に出る版名）で開くこと
 - スタンバイの画面の「正面に合わせる」：スマホを前のモニターに向けて押すと、その向きが正面になる（発表者のSurfaceも同じ）。押さなかった人は、タイトルが始まった瞬間に向いていた方向が正面になる
@@ -223,6 +223,7 @@
 | `models/mdl_title_digital_okadai_v01.glb` | タイトル「DIGITAL OKADAI」。13文字の部品、11.7万面、5.7MB | 幅3.2m | サークルで用意した画像から、1文字ずつ TRELLIS.2（ComfyUI）で3D化し、Blenderで並べて軽量化 |
 | `models/mdl_boss_momo_v02.glb` | ボス「桃Shadow」。動き6つ（待つ・横なぎ・縦斬り・ほえる・当たる・倒れる）、4.0MB | 高さ3.0m | サークルで用意した画像から TRELLIS.2（ComfyUI）で3D化し、Blenderで軽量化と骨入れ |
 | `models/mdl_boss_sontyou_v03.glb` | ボス「ロード・ビレッジ-オリジン」。動き7つ（待つ・光線・雷・光の球・目覚め・当たる・天界へ戻る）、3.7MB | 高さ3.0m | 同上。実在の人をもとにしており、本人の了承を得ている |（v02 は前の版で、今は使っていない）
+| `models/mdl_room_techgare_v05.glb` | フィナーレの部屋「テクガレ」。約8.2万面、2.5MB。光は焼き込みずみ（unlit） | 幅7.0 × 奥行き12.0 × 高さ2.7m | サークルのメンバーが撮った室内の動画と実測をもとに、Blender で一から作成。外部のモデル・テクスチャは使っていない。人・私物・文字・ロゴは入れていない。床の中心が原点、大スクリーンは +Z を向く |
 | `models/mdl_fx_beam_v01.glb`、`mdl_fx_charge_v01.glb`、`mdl_fx_orb_v01.glb`、`mdl_fx_lightning_v01.glb`、`mdl_fx_lightning_arc_v01.glb` | ロード・ビレッジ-オリジンの攻撃（ファイル名だけ変更） | 約0.3〜1.2m | [3DAssets.dev](https://3dassets.dev/)、[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)（表記は不要） |
 | `models/fx/explosion.webp` | 桃Shadowの爆発の連続画像（25コマ） | 1024×1024 | Unity「[Free VFX image sequences and flipbooks](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks)」の Explosion02（CC0）。WebPに変換 |
 | `models/fx/particles.webp` | 煙・光・火花など16種類を1枚にまとめたもの | 1024×1024 | [Kenney「Particle Pack」](https://kenney.nl/assets/particle-pack)（CC0）。縮小して並べた |

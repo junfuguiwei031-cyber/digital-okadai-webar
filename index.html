@@ -204,7 +204,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-23-cast1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-23-room1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -622,7 +622,7 @@ const FINALE_SCENE = {
   sec: { open: 1.2, moveFrom: 1.5, moveTo: 11, darkFrom: 11.5, darkTo: 14 },
   // あとで部屋のGLBに差し替えるときの欄（null のときは仮の部屋を使う）
   // { url, scale, position, rotationY, screen: { center, width, height } } の形で書く
-  room: null,
+  room: { url: 'models/mdl_room_techgare_v05.glb', scale: 1, position: [-0.14, -1.5, -1.545], rotationY: 0, screen: { center: [0, 0.04, -7.0], width: 1.895, height: 1.065 } },
   screen: { width: 3.2, height: 1.8, center: [0, 0.25, -6] },   // 大スクリーンの幅・高さ・中心（m）
   fill: 1.25,          // 最後にスクリーンが画面のどれだけを占めるか
   dim: 0,              // フィナーレ中のカメラ映像の明るさ
@@ -4449,6 +4449,8 @@ function goStep(i, elapsed = 0) {
     startTitleScene(elapsed); playBgm(elapsed);
     ui.msg.style.display = 'none';   // 前の段階のお知らせがタイトルに重ならないように消す
   } else if (s !== ST.TITLE && prev === ST.TITLE) { stopTitleScene(); stopBgm(); }
+  // フィナーレの部屋（GLB）を、ひとつ前のキャンパスの段階に入って少したってから読み込んでおく（表示はフィナーレまで出さない）
+  if (s === ST.CAMPUS && prev !== ST.CAMPUS) setTimeout(() => { if (pres.step === ST.CAMPUS) ensureFinale(); }, 1500);
   if (s === ST.FINALE) {
     ensureFinale();
     updateFinale();
