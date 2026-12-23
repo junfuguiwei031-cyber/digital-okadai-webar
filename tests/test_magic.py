@@ -151,6 +151,17 @@ JS = r"""
   { const p = makePlayer(); let r; for (let i = 0; i < 3; i++) r = p.hurt(1000); ok('体力3。0になると5秒休み', p.max === 3 && r === 'down' && p.isDown(5900) && !p.isDown(6000)); ok('休んだあと全回復', !p.update(5900) && p.update(6000) && p.hp === 3); p.hurt(7000); ok('回復は上限まで', p.heal(1) === 1 && p.heal(1) === 0); }
   { const p = makePlayer(), r = p.hurt(0, 2), h = p.hp; ok('2ダメージで2減り、次の2ダメージで0（マイナスにはならない）', r === 'hurt' && h === 1 && p.hurt(1, 2) === 'down' && p.hp === 0); }
 
+  // ----- 5b. ゴーグルの人が助ける：待つ・自動復活・鼓動・魂の割り当て -----
+  { const p = makePlayer(); p.hurt(0, 3); ok('ゴーグルの人がいる間は、自動では復活しない', !p.update(6000, true) && !p.update(60000, true) && p.hp === 0);
+    ok('ゴーグルの人がいなくなったら、そこから5秒で自動復活', !p.update(60100, false) && !p.update(65000, false) && p.update(65100, false) && p.hp === 3); }
+  { const p = makePlayer(); ok('元気な人は助けの対象にならない', !p.revive()); p.hurt(0, 3); p.update(10, true); ok('助けられたら、すぐ全回復', p.revive() && p.hp === 3 && !p.update(20)); }
+  { const h = makeHeartbeat(1000), C = BATTLE.rescue, T = C.periodSec * 1000, f = h.at(0); ok('包んだ直後の握りは数えない', h.squeeze(1050) === '' && h.count === 0);
+    const a = h.squeeze(f + 100), b = h.squeeze(f + 400), c = h.squeeze(f + T / 2 + 60), d = h.squeeze(f + T - 200), e = h.done(), g = h.squeeze(f + 2 * T), i = h.done();
+    ok('鼓動に合えば数え、同じ鼓動では1回だけ', a === 'ok' && b === '' && c === 'early' && d === 'ok' && !e && g === 'ok' && i, [a, b, c, d, e, g, i]); ok('遅すぎる握りは数えない', makeHeartbeat(0).squeeze(C.leadSec * 1000 + 400) === 'late'); }
+  { const q = [], n = BATTLE.rescue.slots; for (let i = 0; i < 50; i++) joinSoul(q, 'id' + i, n); ok('50人倒れても、魂は3つにまとまる', q.length === n && q.reduce((a, x) => a + x.ids.length, 0) === 50 && Math.max(...q.map(x => x.ids.length)) === 17);
+    q.forEach(x => { x.locked = true; }); ok('つかまれている魂には、あとから人を足さない', joinSoul(q, 'new', n) === null && joinSoul(q, 'id3', n).ids.includes('id3')); }
+  ok('魂の番号は1〜99で、同じ端末なら同じ', ['abc123', 'zzzzzz', '000000'].every(i => { const a = soulTag(i), b = soulTag(i); return a.num >= 1 && a.num <= 99 && a.num === b.num && a.color === b.color; }));
+
   // ----- 6. ボス：体力・攻撃のダメージ・順番・間隔 -----
   const S = BOSS_SCENE, K = S.attacks, n = 300;
   ok('ボスの体力は人数×20', bossMaxHp(S, 1) === 20 && bossMaxHp(S, 7) === 140 && bossMaxHp(S, 30) === 600 && bossMaxHp(S, 0) === 20);
