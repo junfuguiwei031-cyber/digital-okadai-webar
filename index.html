@@ -64,6 +64,13 @@
   #standby { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none; width: min(88vw, 460px); text-align: center; padding: 18px; }
   #movieFlat { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 4; display: none; }
   #movieNote { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none; width: min(86vw, 420px); text-align: center; padding: 22px; font-size: 21px; font-weight: 700; line-height: 1.7; }
+  #nameRow { margin-bottom: 16px; font-size: 15px; line-height: 1.7; }
+  #nameRow input { width: 58%; padding: 11px; font-size: 19px; border-radius: 10px; border: 2px solid #64748b; background: #0f172a; color: #fff; text-align: center; }
+  #nameRow .btn { display: inline-block; width: auto; margin: 0 0 0 6px; padding: 12px 16px; font-size: 16px; }
+  #nameNote { font-size: 13px; color: #cbd5e1; }
+  #btnNameLate { position: fixed; right: 10px; bottom: 268px; z-index: 7; display: none; width: auto; margin: 0; padding: 9px 12px; font-size: 13px; }
+  #news { position: fixed; left: 50%; top: 24%; transform: translate(-50%, -50%); z-index: 9; display: none; width: max-content; max-width: 92vw; text-align: center; padding: 12px 20px; font-size: clamp(17px, 2.4vw, 30px); font-weight: 700; color: #fff0a8; border: 2px solid #ffd75e; }
+  #result { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9; display: none; max-width: 94vw; max-height: 78vh; }
   #faceText { font-size: 19px; font-weight: 700; line-height: 1.6; }
   #btnFace { padding: 20px; font-size: 21px; background: #ca8a04; }
   #bgmRow { margin-top: 12px; font-size: 13px; color: #cbd5e1; word-break: break-all; }
@@ -133,7 +140,10 @@
 
 <div id="list" class="panel"></div>
 <div id="presBar"><button class="btn sub" id="btnPrev">◀ 戻る</button><button class="btn" id="btnNext">次へ ▶</button><button class="btn sub" id="btnCenter">正面に戻す</button><button class="btn sub" id="btnQR">QR</button></div>
-<div id="standby" class="panel"><div id="faceText"></div><button class="btn" id="btnFace"></button>
+<div id="news" class="panel"></div>
+<canvas id="result"></canvas>
+<button class="btn sub" id="btnNameLate">✏️ 名前を入れる</button>
+<div id="standby" class="panel"><div id="nameRow">ゲームで使う名前（8文字まで）<br><input id="nameInput" type="text" maxlength="8" autocomplete="off" placeholder="ニックネーム"><button class="btn" id="btnName">決定</button><div id="nameNote"></div></div><div id="faceText"></div><button class="btn" id="btnFace"></button>
   <div id="bgmRow"><span id="bgmName" style="white-space:pre-line"></span><br><button class="btn small sub" id="btnBgmPick">タイトルの曲</button><button class="btn small sub" id="btnBgmMomo">桃Shadowの曲</button><button class="btn small sub" id="btnBgmSontyou">ロード・ビレッジ-オリジンの曲</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><br><button class="btn small sub" id="btnAudioLate">曲を遅らせる</button><button class="btn small sub" id="btnAudioEarly">曲を早める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
 <button class="btn sub" id="btnSound">🔇 音を出す</button>
 <button id="btnBarrier" type="button"></button>
@@ -189,7 +199,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-23-rescue1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-23-result1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -305,10 +315,11 @@ const BATTLE = {
   barrier: { breakHits: 2, hitWindowSec: 10, coolSec: 5, parrySec: 0.5, againSec: 1, dropSec: 0.35 },
   // 自分の体力。0になると魔法とバリアが使えない。ゴーグルの人がいれば助けを待ち、いなければ downSec のあと自動で全部回復する
   player: { hp: 3, downSec: 5 },
-  // ゴーグルの人が、倒れた人の魂を助ける。魂を握ってつかみ、両手で包むと鼓動が始まり、鼓動に合わせて beats 回握ると復活する
+  // ゴーグルの人が、倒れた人の魂を助ける。魂を握ってつかみ、両手で包むと鼓動が始まり、鼓動に合わせて beats 回握ると復活する（同じ人が倒れるたびに1回ずつ増える）
   // periodSec：鼓動の間、windowSec：鼓動の前後この長さまでに握ればよい、leadSec：包んでから最初の鼓動まで
   // slots：一度に浮かべる魂の数。倒れた人がこれより多いときは、1つの魂に何人かが重なり、まとめて復活する
   rescue: { beats: 3, periodSec: 1, windowSec: 0.32, leadSec: 0.9, slots: 3, grab: 0.17, wrap: 0.24, open: 0.42, openSec: 0.7,
+    spot: { az: [-100, 100], dist: [0.45, 0.68], y: [-0.5, -0.05], apart: 32 },   // 魂が出る場所の範囲（正面からの角度・体からの距離・目の高さからの上下）と、魂どうしの間の角度
     beatSec: 4, aliveSec: 13, pollSec: 1, healSec: 10 },   // 合図を送る間、合図がとだえてから「いない」とみなすまで、倒れた端末が助けを確かめる間、助けた合図を送り直す長さ
 };
 
@@ -430,7 +441,7 @@ function makeBarrier(B = BATTLE) {
 
 // 自分の体力
 function makePlayer(B = BATTLE) {
-  const C = B.player, p = { hp: C.hp, max: C.hp, downUntil: 0 };
+  const C = B.player, p = { hp: C.hp, max: C.hp, downUntil: 0, floor: 0 };   // floor：これより下には減らない（練習では1にして、倒れないようにする）
   p.isDown = (now) => now < p.downUntil;
   // 立ち直ったら true。wait：ゴーグルの人がいて、助けを待っているか（いなくなったら、そこから downSec 数えて自動で立ち直る）
   p.update = (now, wait = false) => {
@@ -441,14 +452,15 @@ function makePlayer(B = BATTLE) {
     p.hp = p.max; return true;
   };
   p.revive = () => { if (p.hp > 0) return false; p.hp = p.max; p.waiting = false; return true; };
-  p.hurt = (now, n = 1) => { if (p.hp <= 0) return ''; p.hp = Math.max(0, p.hp - n); if (p.hp > 0) return 'hurt'; p.downUntil = now + C.downSec * 1000; return 'down'; };
+  p.hurt = (now, n = 1) => { if (p.hp <= 0) return ''; p.hp = Math.max(p.floor, p.hp - n); if (p.hp > 0) return 'hurt'; p.downUntil = now + C.downSec * 1000; return 'down'; };
   p.heal = (n) => { const old = p.hp; if (p.hp > 0) p.hp = Math.min(p.max, p.hp + n); return p.hp - old; };
   return p;
 }
 
 // 魂を包んでいる間の鼓動。squeeze：握った瞬間に呼ぶ。鼓動に合えば 'ok'、合わなければ 'early'・'late'、同じ鼓動で2回目なら ''
-function makeHeartbeat(now, B = BATTLE) {
-  const C = B.rescue, h = { count: 0, last: -1, first: now + C.leadSec * 1000 }, T = C.periodSec * 1000;
+// need：握る回数
+function makeHeartbeat(now, B = BATTLE, need = B.rescue.beats) {
+  const C = B.rescue, h = { need, count: 0, last: -1, first: now + C.leadSec * 1000 }, T = C.periodSec * 1000;
   h.at = (k) => h.first + k * T;
   h.phase = (t) => { const x = (t - h.first) / T; return x < 0 ? -1 : x - Math.floor(x); };   // 0＝ちょうど鼓動
   h.beat = (t) => Math.floor((t - h.first) / T);   // 何回目の鼓動まで来たか（まだなら -1 以下）
@@ -458,8 +470,59 @@ function makeHeartbeat(now, B = BATTLE) {
     if (Math.abs(off) > C.windowSec * 1000) return off < 0 ? 'early' : 'late';
     h.last = k; h.count++; return 'ok';
   };
-  h.done = () => h.count >= C.beats;
+  h.done = () => h.count >= h.need;
   return h;
+}
+// 握る回数：同じ人が倒れるたびに1回ずつ増える（downs：その人が倒れた回数）
+const beatsFor = (downs, B = BATTLE) => B.rescue.beats + Math.max(0, downs - 1);
+// 魂が出る場所。az：正面からの角度（ラジアン。プラスが右）、dist：体からの距離、y：目の高さからの上下（m）。ほかの魂と重ならない向きを選ぶ
+function pickSoulSpot(others, rnd = Math.random, B = BATTLE) {
+  const S = B.rescue.spot, mix = (a) => a[0] + (a[1] - a[0]) * rnd(); let best = null;
+  for (let i = 0; i < 14; i++) {
+    const c = { az: mix(S.az) * Math.PI / 180, dist: mix(S.dist), y: mix(S.y) };
+    c.gap = Math.min(9, ...others.map(o => Math.abs(o.az - c.az))); if (!best || c.gap > best.gap) best = c;
+    if (c.gap > S.apart * Math.PI / 180) break;
+  }
+  return best;
+}
+// ----- 名前・知らせ・結果 -----
+const NAME_MAX = 8, NAME_REV = 2 ** 32;
+const cleanName = (t) => String(t || '').normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff|~:>+<、"\\]/g, '').trim().slice(0, NAME_MAX).replace(/[\ud800-\udbff]$/, '').trim();
+// 中継には数字しか置けないので、名前を2文字ずつ数字に直して置く。rev：書き直すたびに大きくする番号
+function packName(id, name, rev) {
+  const out = {};
+  for (let i = 0; i < Math.max(1, Math.ceil(name.length / 2)); i++) out[`nam${i}${id}`] = { b: rev * NAME_REV + (name.charCodeAt(i * 2) || 0) * 65536 + (name.charCodeAt(i * 2 + 1) || 0), n: name.length };
+  return out;
+}
+function unpackName(db, id) {
+  const a = db['nam0' + id]; if (!a || !(a.n > 0 && a.n <= NAME_MAX)) return '';
+  const rev = Math.floor(a.b / NAME_REV); let t = '';
+  for (let i = 0; i < Math.ceil(a.n / 2); i++) { const c = db[`nam${i}${id}`]; if (!c || Math.floor(c.b / NAME_REV) !== rev) return ''; const v = c.b % NAME_REV; t += String.fromCharCode(Math.floor(v / 65536), v % 65536); }
+  return cleanName(t.slice(0, a.n));
+}
+// 「だれが、だれを助けたか」を、合図の欄に入る長さの文字にする。入りきらない人は「+人数」
+function newsCode(seq, who, names, room) {
+  const head = (seq % 36).toString(36) + who + '>', out = [];
+  for (let i = 0; i < names.length; i++) { const rest = names.length - i - 1; if ((head + [...out, names[i]].join('、') + (rest ? '+' + rest : '')).length > room) break; out.push(names[i]); }
+  const rest = names.length - out.length; return head + out.join('、') + (rest ? '+' + rest : '');
+}
+function newsText(code) {
+  const m = /^(.)([^>]*)>([^+]*)(?:\+(\d+))?$/.exec(code || ''); if (!m) return null;
+  return { seq: m[1], text: `${m[2]}が、${m[3].split('、').filter(Boolean).join('と')}${m[4] ? (m[3] ? `ほか${m[4]}人` : `${m[4]}人`) : ''}を助けました！` };
+}
+// 結果。db：中継に置かれた数（番号→{b, n}）、bossId：この回の番号、start：この回が始まった時刻（前の回の残りを混ぜないため）
+function buildResult(db, bossId, start) {
+  const rows = [], healer = unpackName(db, 'quest0'), now = (k) => { const d = db[k]; return d && d.b >= start ? d.n : 0; };
+  for (const k in db) {
+    if (k.length !== 10 || /^(soul|heal|nam\d|rescuer|clk)/.test(k) || db[k].b !== bossId) continue;
+    const id = k.slice(4), name = unpackName(db, id), downs = now('soul' + id) >> 1;
+    if (healer && name === healer && !db[k].n && !downs) continue;   // ゴーグルの人は、順位ではなく下の行に出す
+    rows.push({ id, name, damage: db[k].n, downs });
+  }
+  rows.sort((a, b) => b.damage - a.damage || a.downs - b.downs || (a.id < b.id ? -1 : 1));
+  rows.forEach((q, i) => { const o = rows[i - 1]; q.rank = o && o.damage === q.damage && o.downs === q.downs ? o.rank : i + 1; });
+  let saved = 0; for (const k in db) if (k.length === 10 && k.startsWith('heal')) saved += now(k);
+  return { rows, saved, healer, total: rows.reduce((a, q) => a + q.damage, 0) };
 }
 // 倒れた人を魂に割り当てる。souls：[{ ids, locked }]（locked＝つかまれている）。いちばん人数の少ない魂に入れる。入れられなければ null
 function joinSoul(souls, id, slots) {
@@ -1150,7 +1213,7 @@ const lead = { pick: null, aim: null, pinned: false, rivalAt: 0, rival: null };
 
 // 魔法の練習・ボス戦の段階に入るとき・出るとき。2つの間を行き来するときは、代表者をそのまま追いかける
 function changeMagicStage(s, prev) {
-  clearPalms(); clearFire(); resetBattle(); battle.guideOpen = s === ST.MAGIC;
+  clearPalms(); clearFire(); resetBattle(); battle.guideOpen = s === ST.MAGIC; battle.me.player.floor = s === ST.MAGIC ? 1 : 0;   // 練習では体力が1より減らない（倒れない）
   if (!(magicStep(s) && magicStep(prev))) { clearTracks(); vis.persons = []; vis.hasMask = false; Object.assign(lead, { pick: null, aim: null, pinned: false }); }
   fx.style.zIndex = magicStep(s) ? (+getComputedStyle(overCanvas).zIndex || 0) + 1 : '';   // 魔法の段階では、魔法陣とバリアを火球より手前に見せる
   if (!PARAM_AUDIENCE) useCamera(cameraFor(s));
@@ -1726,7 +1789,7 @@ function startBoss() {
   clearTimeout(boss.esRetry);
   if (boss.es) { boss.es.close(); boss.es = null; }
   Object.assign(boss, { on: true, p: 0, at: performance.now(), hp: 1, shownHp: 1, id: pres.stepAt, players: {}, myHits: 0, sentHits: -1, hpSent: 1, won: 0, marks: {}, done: -1, relayHits: null, esRetry: null, esWait: BOSS_SCENE.hitsRetrySec });
-  preloadBosses(); if (!PARAM_AUDIENCE) hitsSubscribe();
+  resetGame(); preloadBosses(); if (!PARAM_AUDIENCE) hitsSubscribe();
   enterBossPhase(0, 0);
 }
 function stopBoss() {
@@ -1764,10 +1827,14 @@ function skipBoss() { if (!boss.on || PARAM_AUDIENCE) return; if (boss.p < BOSS_
 $('btnBossSkip').addEventListener('click', skipBoss);
 
 // 合図に入れる文字（場面の番号：たった時間：体力）。中継の決まりを変えずに済むよう、前の版の hat という欄に入れて送る
-function bossCode() { return `boss:${boss.p}:${Math.round(bossTime() * 1000)}:${Math.round(boss.hp * 1000)}`; }
+function bossCode() {
+  const c = `boss:${boss.p}:${Math.round(bossTime() * 1000)}:${Math.round(boss.hp * 1000)}`, N = game.news;
+  return N && performance.now() - N.at < 6000 ? `${c}|${newsCode(N.seq, N.who, N.names, 45 - c.length)}` : c;   // うしろの「|」から先は、助けた知らせ。欄は60文字までで、時計の差の分を空けておく
+}
 // 参加者：届いた進行に合わせる。late：届くまでにかかった秒数
 function applyBossCode(code, stepAt, late) {
-  const m = /^boss:(\d+):(\d+):(\d+)$/.exec(code || ''); if (!m || !boss.on) return;
+  const m = /^boss:(\d+):(\d+):(\d+)(?:\|(.*))?$/.exec(code || ''); if (!m || !boss.on) return;
+  if (m[4]) takeNews(m[4]);
   let p = +m[1], t = +m[2] / 1000 + late; const hp = Math.min(1, +m[3] / 1000);
   if (p >= BOSS_SCENE.phases.length) return;
   const Q = BOSS_SCENE.phases[p]; if (Q.id === 'in' && t >= Q.sec) { p++; t -= Q.sec; }   // 登場の場面は、時間がくれば自分で戦いへ進んでいる
@@ -1779,6 +1846,7 @@ function applyBossCode(code, stepAt, late) {
 // ----- 命中の数（参加者 → 発表者）-----
 const hitsUrl = (id = '') => `${RELAY_DB_URL}/hits/${PARAM_AUDIENCE ? PARAM_ROOM : presenterRoomId()}${id && '/' + id}.json`;
 function sendHits(now) {
+  if (renderer.xr.isPresenting) return;   // ゴーグルの人は攻撃しないので、参加人数（ボスの体力）には数えない
   if (!PARAM_AUDIENCE || !PARAM_ROOM || !boss.synced || now - boss.sentAt < BOSS_SCENE.hitSendSec * 1000 || boss.sentHits === boss.myHits) return;
   boss.sentAt = now; boss.sentHits = boss.myHits;   // 最初は0を送って、参加していることだけを伝える
   const msg = { b: boss.id, n: boss.myHits };
@@ -1787,7 +1855,8 @@ function sendHits(now) {
 }
 // 発表者：届いた数を体力に反映する。数は「合計」で届くので、2つの経路から同じものが届いても二重には数えない
 function takeHits(id, d) {
-  if (!boss.on || PARAM_AUDIENCE || !d || d.b !== boss.id || !Number.isFinite(d.n) || typeof id !== 'string' || id.length > 20) return;
+  if (!boss.on || PARAM_AUDIENCE || !d || d.b !== boss.id || !Number.isFinite(d.n) || typeof id !== 'string' || id.length > 20 || id === boss.me) return;
+  if (!game.db[id] || game.db[id].b !== d.b || game.db[id].n < d.n) game.db[id] = { b: d.b, n: d.n };
   const now = performance.now(), P = boss.players[id] = boss.players[id] || { n: 0, at: now - 1000 };
   const add = Math.min(Math.max(0, Math.floor(d.n) - P.n), Math.ceil((now - P.at) / 1000 * BOSS_SCENE.maxRate) + 1);
   if (d.n > P.n) { P.n = Math.floor(d.n); P.at = now; }
@@ -1802,7 +1871,7 @@ function hitsSubscribe() {
     let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
     if (!d || !d.data) return;
     const k = d.path.split('/')[1];
-    if (k) { takeHits(k, d.data); takeRescue(k, d.data, live); } else for (const id in d.data) { takeHits(id, d.data[id]); takeRescue(id, d.data[id], live); }
+    if (k) takeEntry(k, d.data, live); else for (const id in d.data) takeEntry(id, d.data[id], live);
     live = true;
   };
   // 完全に切れたら閉じてやり直す（待ち時間は倍ずつ延ばし、つながったら最初に戻す）
@@ -3871,6 +3940,12 @@ function turnByXr() {
     const p = XR_JOINTS.map(n => pres.root.worldToLocal(j[n].getWorldPosition(new THREE.Vector3()))), s = toScreen(pres.root.localToWorld(p[9].clone()), 0.05);
     if (s) out.push({ x: s.x, y: s.y, s: 60, dir: pres.root.localToWorld(p[9].clone()).sub(camera.getWorldPosition(new THREE.Vector3())).normalize(), q: palmQuat(p), fingers: openFingers(p) });
   }
+  // コントローラー：向けた方へ模型が動き、ひねると回る。握るとその場に止まる
+  const point = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  for (const g of heldCtrls()) {
+    const p = g.getWorldPosition(new THREE.Vector3()), s = toScreen(p, 0.05); if (!s) continue;
+    out.push({ x: s.x, y: s.y, s: 60, dir: p.clone().sub(camera.getWorldPosition(new THREE.Vector3())).normalize(), q: pres.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(g.getWorldQuaternion(new THREE.Quaternion())).multiply(point), fingers: ctrlPressed(g) ? 0 : 4 });
+  }
   turnHands(out, 1e9);
 }
 function turnHands(list, reach) {
@@ -4391,6 +4466,7 @@ function goStep(i, elapsed = 0) {
   vis.palmMode = newPalmMode;
   if (newPalmMode) { clearTracks(); vis.persons = []; vis.hasMask = false; }   // 手だけを認識する段階では、前に認識した人の形を残さない
   if (s !== prev) changeMovieStage(s, prev);
+  if (s !== prev) changeGameStage(s);
   if (s !== prev && (magicStep(s) || magicStep(prev))) changeMagicStage(s, prev);
   if (s !== prev && (s === ST.CAMPUS || prev === ST.CAMPUS)) changeTurnStage(s === ST.CAMPUS);
   if (prev === ST.BOSS && s !== ST.BOSS) stopBoss();
@@ -4434,7 +4510,7 @@ function updatePresentation() {
   updateArVr(dt, now);
   updateVr();
   updateMovie();
-  updateRescue(dt);
+  updateRescue(dt); updateGame(now);
   updateFinale();
   updateFx(dt);
 }
@@ -4662,10 +4738,17 @@ function buildArVrLabels() {
   }
 }
 
+// 使っているコントローラー（素手のときは空）と、トリガーかグリップを握っているか
+const heldCtrls = () => xr.grips.filter(g => { const S = g.userData.src; return g.visible && S && !S.hand && S.gamepad; });
+const ctrlPressed = (g) => [0, 1].some(i => { const b = g.userData.src.gamepad.buttons[i]; return !!b && (b.pressed || b.value > 0.55); });
+const xrGrip = (hand) => (hand.userData.src && !hand.userData.src.hand ? ctrlPressed(hand) : xrFist(hand));
+
 // ゴーグルの手（WebXRのハンドトラッキング）から、手のひらの中心と、手のひらから外へ向かう向きを求める
 // 関節の向きは「-Y＝手のひらから外へ垂直、-Z＝指先の方向」と決められている
+// コントローラーを持っているときは、握る場所を手のひらの代わりにする（板は上に浮く）
 function xrPalms() {
   const out = [];
+  for (const hand of heldCtrls()) { const center = hand.getWorldPosition(new THREE.Vector3()); out.push({ center, normal: new THREE.Vector3(0, 1, 0), side: camera.worldToLocal(center.clone()).x, hand }); }
   for (const hand of xr.hands) {
     const j = hand.joints || {};
     const w = j['wrist'], m = j['middle-finger-metacarpal'], mp = j['middle-finger-phalanx-proximal'];
@@ -4694,9 +4777,10 @@ function updateArVr(dt, now) {
     }
     for (const kind of ['AR', 'VR']) {
       const H = hands[kind]; if (!H) continue;
-      const grip = s === ST.ARVR && arvr.labels[kind].k > 0.5 && xrFist(H.hand);
+      const grip = s === ST.ARVR && arvr.labels[kind].k > 0.5 && xrGrip(H.hand), was = H.hand.gripDone;
       if (grip && !H.hand.gripAt) H.hand.gripKind = kind;
       updateGrip(H.hand, grip, kind, () => H.center.clone().sub(camera.position).normalize());
+      if (H.hand.gripDone && !was) buzz([{ pad: H.hand.userData.src && H.hand.userData.src.gamepad }], 0.8, 90);   // 切り替わった手ごたえ
     }
   }
   for (const kind of ['AR', 'VR']) {
@@ -4858,17 +4942,18 @@ function updateVr() {
 
 // ===== ゴーグルの人が、倒れた人の魂を助ける =====
 // 合図は、命中の数と同じ場所（hits/部屋/10文字の番号）に、同じ形（b と n）で置く。中継の決まりは変えなくてよい
-//   soul＋6文字：倒れた端末が書く。b＝時刻、n＝1 倒れている・0 立ち直った。倒れている間は書き直し続け、とだえたら消えたとみなす
-//   heal＋6文字：ゴーグルが書く。b＝助けた魂の時刻。その端末が倒れた時刻以降なら復活する
+//   soul＋6文字：倒れた端末が書く。b＝時刻、n＝倒れた回数×2＋（倒れていれば1）。倒れている間は書き直し続け、とだえたら消えたとみなす
+//   heal＋6文字：ゴーグルが書く。b＝助けた魂の時刻（その端末が倒れた時刻以降なら復活する）、n＝その人を助けた回数
 //   rescuer001：ゴーグルが書く。b＝時刻、n＝1 いる・0 やめた
 // 直接の接続でも同じものを送り、発表者がほかの端末へ配る
 const rescue = { me: boss.me.slice(4), seen: {}, aliveAt: -1e9, downB: 0, lastB: 0, sentAt: 0, pollAt: 0, pollN: 0, polling: false, grey: false,
-  waiting: new Map(), healed: new Map(), souls: [], fly: [], es: null, esAt: 0, beatAt: -1e9, on: false, told: '', saved: 0, fake: null, was: {} };
+  waiting: new Map(), healed: new Map(), souls: [], fly: [], es: null, esAt: 0, beatAt: -1e9, on: '', told: '', saved: 0, fake: null, was: {}, downs: 0, healN: {}, nextPrac: 0, prac: 0 };
 const RESCUER = 'rescuer001', rescueRoom = () => (PARAM_AUDIENCE ? PARAM_ROOM : presenterRoomId());
 const sharedNow = () => Date.now() + (clock.off || 0);
-const isRescuer = () => magicStep(pres.step) && (renderer.xr.isPresenting || !!rescue.fake);
-// 助けを待つか：ゴーグルの人の合図が届いていて、練習か戦いの最中
-const waitsForRescue = (now) => now - rescue.aliveAt < BATTLE.rescue.aliveSec * 1000 && (pres.step === ST.MAGIC || (boss.on && bossPhase().id === 'fight'));
+// ゴーグルの人の役目：'real'＝ボス戦で助ける、'practice'＝魔法の練習の間に、練習用の魂で練習する（通信はしない）
+const rescuerMode = () => (!magicStep(pres.step) || !(renderer.xr.isPresenting || rescue.fake) ? '' : pres.step === ST.MAGIC ? 'practice' : 'real');
+// 助けを待つか：ゴーグルの人の合図が届いていて、戦いの最中
+const waitsForRescue = (now) => now - rescue.aliveAt < BATTLE.rescue.aliveSec * 1000 && boss.on && bossPhase().id === 'fight';
 
 function sendRescue(k, b, n) {
   const m = { type: 'rescue', k, b, n };
@@ -4880,6 +4965,8 @@ function takeRescue(k, d, live) {
   if (typeof k !== 'string' || k.length !== 10 || !/^(soul|heal|rescuer001)/.test(k) || !d || !Number.isFinite(d.b) || !Number.isFinite(d.n)) return;
   const old = rescue.seen[k], now = performance.now(); if (old >= d.b) return;
   rescue.seen[k] = d.b;
+  const oldN = game.db[k] && game.db[k].b >= gameStart() ? game.db[k].n : 0; game.db[k] = { b: d.b, n: d.n };
+  if (!PARAM_AUDIENCE && live && k.startsWith('heal') && d.n > oldN && d.b >= gameStart()) queueNews(k.slice(4));
   if (!PARAM_AUDIENCE) syncDirect({ type: 'rescue', k, b: d.b, n: d.n });
   if (k === RESCUER || k.startsWith('soul')) {   // 初めて見る合図が古いものなら使わない（時計が合っていなければ、次の合図を待つ）
     if (!live && old === undefined && !(clock.off != null && sharedNow() - d.b < BATTLE.rescue.aliveSec * 1000)) return;
@@ -4888,7 +4975,8 @@ function takeRescue(k, d, live) {
   else if (k === 'heal' + rescue.me) { if (rescue.downB && d.b >= rescue.downB) soulReturned(); }
   else if (k.startsWith('soul')) {
     const id = k.slice(4);
-    if (d.n) { const W = rescue.waiting.get(id); if (W) Object.assign(W, { b: d.b, seenAt: now }); else rescue.waiting.set(id, { b: d.b, seenAt: now }); }
+    if (rescue.on === 'practice') return;
+    if (d.n % 2) rescue.waiting.set(id, { b: d.b, seenAt: now, downs: d.n >> 1 });
     else { rescue.waiting.delete(id); rescue.healed.delete(id); }
   }
 }
@@ -4901,14 +4989,14 @@ function soulReturned() {
 }
 // 倒れた端末：助けを待っている間の表示
 function drawSoulWait(ctx, now) {
-  const T = soulTag(rescue.me), fs = Math.max(18, Math.min(30, fx.width * 0.052)), x = fx.width / 2, y = fx.height * 0.42, a = Math.sin(now / 500), R = fs * 1.5;
+  const T = soulTag(rescue.me), my = game.names.get(rescue.me), fs = Math.max(18, Math.min(30, fx.width * 0.052)), x = fx.width / 2, y = fx.height * 0.42, a = Math.sin(now / 500), R = fs * 1.5;
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   const g = ctx.createRadialGradient(x, y + a * 6, 0, x, y + a * 6, R * 2.3);
   g.addColorStop(0, '#fff'); g.addColorStop(0.3, T.color); g.addColorStop(1, T.color + '00');
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y + a * 6, R * 2.3, 0, 7); ctx.fill();
   ctx.font = `bold ${fs * 1.25}px sans-serif`; ctx.fillStyle = '#101a33'; ctx.fillText(T.num, x, y + a * 6);
   ctx.strokeStyle = 'rgba(8,12,30,0.88)'; ctx.lineWidth = fs * 0.22;
-  [[`力つきた… あなたは${T.name}の魂 ${T.num}番`, T.color, 1], ['ゴーグルの人が助けてくれるのを待とう', '#fff', 0.8]].forEach(([t, c, k], i) => {
+  [[my ? `力つきた… ${my}の魂（${T.name} ${T.num}番）` : `力つきた… あなたは${T.name}の魂 ${T.num}番`, T.color, 1], ['ゴーグルの人が助けてくれるのを待とう', '#fff', 0.8]].forEach(([t, c, k], i) => {
     ctx.font = `bold ${fs * k}px sans-serif`; const q = Math.min(1, (fx.width - 20) / ctx.measureText(t).width); ctx.font = `bold ${fs * k * q}px sans-serif`;
     ctx.fillStyle = c; ctx.strokeText(t, x, y + R * 2.6 + i * fs * 1.5); ctx.fillText(t, x, y + R * 2.6 + i * fs * 1.5);
   });
@@ -4916,13 +5004,13 @@ function drawSoulWait(ctx, now) {
 }
 // 倒れた端末：倒れたことを知らせ、助けられたかを確かめる（倒れている間だけ、短い問い合わせをする。つなぎっぱなしの接続は増やさない）
 function updateMySoul(now) {
-  const C = BATTLE.rescue, down = magicStep(pres.step) && !!battle.me && battle.me.player.hp <= 0, grey = down && !renderer.xr.isPresenting;
+  const C = BATTLE.rescue, down = pres.step === ST.BOSS && !!battle.me && battle.me.player.hp <= 0, grey = down && !renderer.xr.isPresenting;
   if (grey !== rescue.grey) { rescue.grey = grey; ui.cam.style.filter = grey ? 'grayscale(1) brightness(0.55)' : ''; }
-  if (!down) { if (rescue.downB) { rescue.downB = 0; sendRescue('soul' + rescue.me, rescue.lastB = Math.max(sharedNow(), rescue.lastB + 1), 0); } return; }
+  if (!down) { if (rescue.downB) { rescue.downB = 0; sendRescue('soul' + rescue.me, rescue.lastB = Math.max(sharedNow(), rescue.lastB + 1), rescue.downs * 2); } return; }
   if (!rescue.downB || now - rescue.sentAt > C.beatSec * 1000) {
     rescue.sentAt = now; rescue.lastB = Math.max(sharedNow(), rescue.lastB + 1);
-    if (!rescue.downB) { rescue.downB = rescue.lastB; rescue.pollAt = 0; rescue.pollN = 0; }
-    sendRescue('soul' + rescue.me, rescue.lastB, 1);
+    if (!rescue.downB) { rescue.downs++; rescue.downB = rescue.lastB; rescue.pollAt = 0; rescue.pollN = 0; }
+    sendRescue('soul' + rescue.me, rescue.lastB, rescue.downs * 2 + 1);
   }
   if (!RELAY_DB_URL || !rescueRoom() || rescue.polling || now < rescue.pollAt) return;
   rescue.polling = true;
@@ -4933,8 +5021,11 @@ function updateMySoul(now) {
 
 // ----- ゴーグル側 -----
 function rescueStateText() {
-  const n = rescue.waiting.size; if (rescue.told && performance.now() - rescue.toldAt < 1500) return rescue.told;
-  return n ? `助けを待つ人 ${n}人　魂を握って、両手で包む` : `倒れた人はいません${rescue.saved ? `　助けた人 ${rescue.saved}人` : ''}`;
+  const n = rescue.waiting.size; if (rescue.told && performance.now() - rescue.toldAt < 2500) return rescue.told;
+  const free = rescue.souls.filter(q => !q.locked).map(q => { const d = camera.worldToLocal(q.pos.clone()); return Math.atan2(d.x, -d.z) * 180 / Math.PI; }).sort((a, b) => Math.abs(a) - Math.abs(b))[0];   // いちばん近い向きの魂が、顔の向きからどれだけ横にあるか
+  const look = free === undefined || Math.abs(free) < 35 ? '' : free > 0 ? '右を見て →　' : '← 左を見て　';
+  if (rescue.on === 'practice') return `${look}練習：魂を握って、両手で包む${rescue.prac ? `（${rescue.prac}回成功）` : ''}`;
+  return n ? `${look}助けを待つ人 ${n}人　魂を握って、両手で包む` : `倒れた人はいません${rescue.saved ? `　助けた人 ${rescue.saved}人` : ''}`;
 }
 // 助ける間だけ、部屋の合図を待ち受ける（つなぎっぱなしになるのは、ゴーグルの1台だけ）
 function rescueSubscribe(on, now) {
@@ -4946,7 +5037,7 @@ function rescueSubscribe(on, now) {
     let d; try { d = JSON.parse(ev.data); } catch (e) { return; }
     if (es !== rescue.es || !d || !d.data) return;
     const k = d.path.split('/')[1];
-    if (k) takeRescue(k, d.data, live); else for (const id in d.data) takeRescue(id, d.data[id], live);
+    if (k) takeEntry(k, d.data, live); else for (const id in d.data) takeEntry(id, d.data[id], live);
     live = true;
   };
   const again = () => { if (es === rescue.es) { es.close(); rescue.es = null; rescue.esAt = performance.now() + 3000; } };
@@ -4957,11 +5048,7 @@ function rescueSubscribe(on, now) {
 function rescueHands() {
   if (rescue.fake) return rescue.fake;
   const out = [];
-  for (const g of xr.grips) {
-    const S = g.userData.src; if (!S || S.hand || !S.gamepad || !g.visible) continue;
-    const b = S.gamepad.buttons;
-    out.push({ key: S.handedness, pos: g.getWorldPosition(new THREE.Vector3()), grip: [0, 1].some(i => b[i] && (b[i].pressed || b[i].value > 0.55)), pad: S.gamepad });
-  }
+  for (const g of heldCtrls()) out.push({ key: g.userData.src.handedness, pos: g.getWorldPosition(new THREE.Vector3()), grip: ctrlPressed(g), pad: g.userData.src.gamepad });
   if (!out.length) for (const p of xrPalms()) out.push({ key: p.hand.userData.side || (p.side < 0 ? 'left' : 'right'), pos: p.center.clone().addScaledVector(p.normal, 0.05), grip: xrFist(p.hand), pad: null });
   return out;
 }
@@ -4979,24 +5066,27 @@ function buildSoul() {
 function dropSoul(V) { scene.remove(V.root); V.root.traverse(o => { if (o.material) o.material.dispose(); }); V.tex.dispose(); }
 // 魂の上の文字：番号（何人か重なっているときは人数）、握った回数の印、次にすること
 function labelSoul(q, now) {
-  const T = soulTag(q.ids[0]), V = q.view, h = q.heart, say = q.say && now - q.sayAt < 700 ? q.say : h ? '鼓動に合わせて握る' : q.hand ? '両手で包む' : '握ってつかむ', key = `${q.ids.length}|${q.ids[0]}|${h ? h.count : -1}|${say}`;
+  const T = soulTag(q.ids[0]), V = q.view, h = q.heart, name = rescue.on === 'practice' ? '練習' : game.names.get(q.ids[0]), need = h ? h.need : soulBeats(q), say = q.say && now - q.sayAt < 700 ? q.say : h ? '鼓動に合わせて握る' : q.hand ? '両手で包む' : `握ってつかむ（${need}回）`, key = `${name}|${q.ids.length}|${q.ids[0]}|${h ? h.count : -1}|${say}`;
   if (V.text === key) return; V.text = key;
   const c = V.cv.getContext('2d'); c.clearRect(0, 0, 512, 256); c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.strokeStyle = 'rgba(8,12,30,0.9)'; c.lineWidth = 12;
   const put = (t, y, f, color) => { c.font = `bold ${f}px sans-serif`; c.fillStyle = color; c.strokeText(t, 256, y); c.fillText(t, 256, y); };
-  put(q.ids.length > 1 ? `${T.name} ${T.num}番 ほか${q.ids.length - 1}人` : `${T.name}の魂 ${T.num}番`, 50, 48, T.color); put(say, 118, 42, '#fff');
-  if (h) for (let i = 0; i < BATTLE.rescue.beats; i++) { c.beginPath(); c.arc(256 + (i - (BATTLE.rescue.beats - 1) / 2) * 76, 196, 25, 0, 7); c.lineWidth = 7; c.strokeStyle = '#fff'; c.fillStyle = i < h.count ? '#ffd75e' : 'rgba(8,12,30,0.6)'; c.fill(); c.stroke(); }
+  const who = name || `${T.name} ${T.num}番`, head = q.ids.length > 1 ? `${who} ほか${q.ids.length - 1}人` : name ? `${name}の魂` : `${T.name}の魂 ${T.num}番`;
+  put(head, 50, Math.min(48, 960 / head.length), T.color); put(say, 118, 42, '#fff');
+  if (h) for (let i = 0; i < need; i++) { const w = Math.min(76, 480 / need); c.beginPath(); c.arc(256 + (i - (need - 1) / 2) * w, 196, w * 0.33, 0, 7); c.lineWidth = Math.max(3, w * 0.09); c.strokeStyle = '#fff'; c.fillStyle = i < h.count ? '#ffd75e' : 'rgba(8,12,30,0.6)'; c.fill(); c.stroke(); }
   V.tex.needsUpdate = true;
 }
 function tellRescuer(text) { rescue.told = text; rescue.toldAt = performance.now(); }
 
 function updateRescuer(now, dt) {
   const C = BATTLE.rescue, hands = rescueHands();
-  if (now - rescue.beatAt > C.beatSec * 1000) { rescue.beatAt = now; sendRescue(RESCUER, rescue.lastBeat = Math.max(sharedNow(), (rescue.lastBeat || 0) + 1), 1); }
+  const practice = rescue.on === 'practice';
+  if (practice && !rescue.waiting.size && now > rescue.nextPrac) rescue.waiting.set('prac' + String(rescue.prac % 90 + 10), { b: 0, seenAt: Infinity, downs: 1 });   // 練習用の魂は、助けるたびに次が出る
+  if (!practice && now - rescue.beatAt > C.beatSec * 1000) { rescue.beatAt = now; sendRescue(RESCUER, rescue.lastBeat = Math.max(sharedNow(), (rescue.lastBeat || 0) + 1), 1); }
   // だれが助けを待っているか
   for (const [id, W] of rescue.waiting) if (now - W.seenAt > C.aliveSec * 1000) rescue.waiting.delete(id);
   for (const [id, H] of rescue.healed) {   // 助けた合図は、相手が立ち直ったと知らせてくるまで送り直す
     if (now > H.until) rescue.healed.delete(id);
-    else if (now > H.next) { H.next = now + 1500; const W = rescue.waiting.get(id); if (W) sendRescue('heal' + id, H.b = Math.max(H.b, W.b), 1); }
+    else if (now > H.next) { H.next = now + 1500; const W = rescue.waiting.get(id); if (W) sendRescue('heal' + id, H.b = Math.max(H.b, W.b), rescue.healN[id] || 1); }
   }
   for (const q of rescue.souls) q.ids = q.ids.filter(id => rescue.waiting.has(id) && !rescue.healed.has(id));
   for (const q of rescue.souls) if (!q.ids.length && q.view) { dropSoul(q.view); q.view = null; }
@@ -5009,7 +5099,7 @@ function updateRescuer(now, dt) {
   const used = new Set();
   for (const q of rescue.souls) {
     if (!q.view) {   // 新しい魂：足もとの少し先から浮かび上がる
-      const free = [0, 1, 2, 3, 4, 5].find(i => !rescue.souls.some(o => o !== q && o.slot === i)); q.slot = free; q.at = now; q.view = buildSoul(); q.trail = [];
+      q.spot = pickSoulSpot(rescue.souls.filter(o => o !== q && o.spot).map(o => o.spot)); q.at = now; q.view = buildSoul(); q.trail = [];
       q.pos = soulHome(q).add(new THREE.Vector3(0, -0.9, 0)); buzz(hands, 0.35, 90);
     }
     const near = hands.filter(h => h.pos.distanceTo(q.pos) < C.wrap && !used.has(h.key));
@@ -5017,7 +5107,7 @@ function updateRescuer(now, dt) {
       const held = q.hand && hands.find(h => h.key === q.hand && h.grip);
       if (q.hand && !held && !(near.length >= 2)) q.hand = null;
       if (!q.hand) { const g = pressed.find(h => !used.has(h.key) && !rescue.souls.some(o => o !== q && (o.hand === h.key || o.heart)) && h.pos.distanceTo(q.pos) < C.grab); if (g) { q.hand = g.key; buzz([g], 0.6, 60); } }
-      if (q.hand && near.length >= 2) { q.heart = makeHeartbeat(now); q.beat = -1; q.apartAt = 0; q.hand = null; tellRescuer('鼓動に合わせて、3回握る'); }
+      if (q.hand && near.length >= 2) { q.heart = makeHeartbeat(now, BATTLE, soulBeats(q)); q.beat = -1; q.apartAt = 0; q.hand = null; tellRescuer(`鼓動に合わせて、${q.heart.need}回握る`); }
     }
     q.locked = !!(q.hand || q.heart);
     let to, ease = 0.12;
@@ -5037,17 +5127,19 @@ function updateRescuer(now, dt) {
         if (h.done()) { releaseSoul(q, now, hands); continue; }
       }
     } else if (q.hand) { const h = hands.find(x => x.key === q.hand); to = h.pos.clone(); used.add(h.key); ease = 0.5; }
-    else { to = soulHome(q); to.y += 0.025 * Math.sin(now / 700 + q.slot * 2); }
+    else { to = soulHome(q); to.y += 0.025 * Math.sin(now / 700 + q.spot.az * 5); }
     q.pos.lerp(to, 1 - Math.pow(1 - ease, dt * 72));
     drawSoul(q, now);
   }
   rescue.souls = rescue.souls.filter(q => q.ids.length);
 }
-// 魂が浮かぶ場所：かぶっている人の、胸の高さの前
+// 魂が浮かぶ場所：かぶっている人の周り（出るたびに、向き・遠さ・高さが変わる）
 function soulHome(q) {
-  const a = [0, -0.55, 0.55, -1.05, 1.05, 0][q.slot || 0], v = new THREE.Vector3(Math.sin(a) * 0.55, -0.3, -Math.cos(a) * 0.55);
-  return v.applyAxisAngle(new THREE.Vector3(0, 1, 0), pres.root.rotation.y).add(camera.position);
+  const { az, dist, y } = q.spot;
+  return new THREE.Vector3(Math.sin(az) * dist, y, -Math.cos(az) * dist).applyAxisAngle(new THREE.Vector3(0, 1, 0), pres.root.rotation.y).add(camera.position);
 }
+// その魂を助けるのに握る回数（何人か重なっているときは、いちばん多く倒れた人に合わせる）
+const soulBeats = (q) => beatsFor(Math.max(1, ...q.ids.map(id => (rescue.waiting.get(id) || {}).downs || 1)));
 function drawSoul(q, now, fade = 1) {
   const V = q.view, h = q.heart, ph = h ? h.phase(now) : -1, pulse = ph < 0 ? 0 : Math.exp(-ph * 9) + 0.5 * Math.exp(-Math.pow((ph - 0.2) * 14, 2)), ok = clamp01(1 - (now - (q.okAt || -1e9)) / 400);
   const size = 0.15 * Math.min(1.5, 1 + 0.08 * (q.ids.length - 1)) * easeOutBack(clamp01((now - q.at) / 600)) * fade, color = soulTag(q.ids[0]).color;
@@ -5062,24 +5154,27 @@ function drawSoul(q, now, fade = 1) {
   });
   V.label.visible = fade > 0.99; V.label.position.copy(q.pos); V.label.position.y += 0.2; if (V.label.visible) labelSoul(q, now);
 }
-// 3回そろった：光って飛んでいき、その魂に重なっている人がみんな復活する
+// 決まった回数そろった：光って飛んでいき、その魂に重なっている人がみんな復活する
 function releaseSoul(q, now, hands) {
-  for (const id of q.ids) { const W = rescue.waiting.get(id); if (!W) continue; rescue.healed.set(id, { b: W.b, next: now + 1500, until: now + BATTLE.rescue.healSec * 1000 }); sendRescue('heal' + id, W.b, 1); }
-  rescue.saved += q.ids.length; tellRescuer(`${q.ids.length}人を助けた！`); buzz(hands, 1, 350); sfx('parry');
+  const practice = rescue.on === 'practice';
+  if (practice) { q.ids.forEach(id => rescue.waiting.delete(id)); rescue.prac++; rescue.nextPrac = now + 1800; }
+  for (const id of q.ids) { const W = rescue.waiting.get(id); if (!W) continue; rescue.healN[id] = (rescue.healN[id] || 0) + 1; rescue.healed.set(id, { b: W.b, next: now + 1500, until: now + BATTLE.rescue.healSec * 1000 }); sendRescue('heal' + id, W.b, rescue.healN[id]); }
+  if (practice) tellRescuer('練習成功！ 次の魂もつかまえよう');
+  else { rescue.saved += q.ids.length; tellRescuer(`${q.ids.slice(0, 2).map(nameOf).join('と')}${q.ids.length > 2 ? `ほか${q.ids.length - 2}人` : ''}を助けた！`); } buzz(hands, 1, 350); sfx('parry');
   fxPlay('vanish', q.pos.clone(), 0.6);
   rescue.fly.push({ ids: q.ids, view: q.view, pos: q.pos, trail: q.trail, at: now - 1000, flyAt: now, okAt: now, heart: null }); q.view = null; q.ids = [];
 }
 function clearSouls() { for (const q of [...rescue.souls, ...rescue.fly]) if (q.view) dropSoul(q.view); Object.assign(rescue, { souls: [], fly: [], was: {} }); rescue.waiting.clear(); rescue.healed.clear(); }
 
 function updateRescue(dt) {
-  const now = performance.now(), on = isRescuer();
+  const now = performance.now(), on = rescuerMode(), was = rescue.on;
   updateMySoul(now);
   if (on !== rescue.on) {
-    rescue.on = on; rescue.beatAt = -1e9; rescue.saved = 0; clearSouls();
-    if (!on) sendRescue(RESCUER, rescue.lastBeat = Math.max(sharedNow(), (rescue.lastBeat || 0) + 1), 0);   // やめたことをすぐ伝える（伝わらなくても、合図がとだえれば自動復活に戻る）
-    else for (const k in rescue.seen) if (k.startsWith('soul')) delete rescue.seen[k];
+    rescue.on = on; rescue.beatAt = -1e9; rescue.saved = 0; rescue.prac = 0; rescue.nextPrac = now + 1500; rescue.healN = {}; clearSouls();
+    if (was === 'real') sendRescue(RESCUER, rescue.lastBeat = Math.max(sharedNow(), (rescue.lastBeat || 0) + 1), 0);   // やめたことをすぐ伝える（伝わらなくても、合図がとだえれば自動復活に戻る）
+    if (on === 'real') for (const k in rescue.seen) if (k.startsWith('soul')) delete rescue.seen[k];
   }
-  rescueSubscribe(on, now);
+  rescueSubscribe(on === 'real', now);
   if (on) updateRescuer(now, dt);
   rescue.fly = rescue.fly.filter(q => {
     const t = (now - q.flyAt) / 1000; if (t > 1.1) { dropSoul(q.view); return false; }
@@ -5088,6 +5183,135 @@ function updateRescue(dt) {
   });
 }
 function sfxHeart() { if (!bgm.on || !bgm.ctx || bgm.ctx.state !== 'running') return; sfxTone('sine', 78, 42, 0.16, 0.5); sfxTone('sine', 66, 38, 0.14, 0.3, 0.19); }
+
+// ===== 名前・助けた知らせ・ゲームの結果 =====
+// 名前は「スタンバイ」で入れてもらう。中継では、命中の数と同じ場所に数字へ直して置く（nam＋0〜3＋6文字）。フィナーレに進むと、発表者の端末が空で上書きして消す
+const game = { db: {}, names: new Map(), name: '', rev: 0, dirty: false, sending: false, tryAt: 0, news: null, newsSeq: 0, queue: [], seen: '', newsAt: -1e9, result: null, resultKey: '', askAt: 0, sent: false, closed: false, board: null };
+const QUEST_ID = 'quest0';   // ゴーグルの人の名前を置く番号
+const nameOf = (id) => game.names.get(id) || (id === QUEST_ID ? 'ゴーグルの人' : `${soulTag(id).name}の${soulTag(id).num}番`);
+const gameStart = () => boss.id + ((PARAM_AUDIENCE && sync.last && sync.last.clk != null ? sync.last.clk : clock.off) || 0) - 3000;   // この回が始まった時刻（共通の時計。少し余裕を見る）
+function resetGame() {
+  for (const k in game.db) if (!k.startsWith('nam')) delete game.db[k];
+  Object.assign(game, { news: null, queue: [], seen: '', result: null, resultKey: '', askAt: 0, sent: false, closed: false }); rescue.downs = 0;
+}
+// 中継から届いた1件を、種類ごとに分ける
+function takeEntry(k, d, live) {
+  if (!d || !Number.isFinite(d.b) || !Number.isFinite(d.n)) return;
+  if (/^nam[0-3]/.test(k) && k.length === 10) { const o = game.db[k]; if (!o || d.b > o.b) { game.db[k] = d; const id = k.slice(4), t = unpackName(game.db, id); if (t) game.names.set(id, t); else if (!d.n) game.names.delete(id); } return; }
+  if (!PARAM_AUDIENCE) takeHits(k, d);
+  takeRescue(k, d, live);
+}
+function takeName(id, name) {   // 直接の接続で届いた名前
+  if (typeof id !== 'string' || !/^[a-z0-9]{6}$/.test(id) || id === rescue.me) return;
+  const t = cleanName(name), old = game.names.get(id) || ''; if (t === old) return;
+  if (t) game.names.set(id, t); else game.names.delete(id);
+  if (!PARAM_AUDIENCE) syncDirect({ type: 'name', id, name: t });
+}
+const myNameIds = () => (renderer.xr.isPresenting || rescue.fake ? [rescue.me, QUEST_ID] : [rescue.me]);
+function sendNameDirect() {
+  if (!game.name) return;
+  for (const id of myNameIds()) { const m = { type: 'name', id, name: game.name }; if (PARAM_AUDIENCE) { try { if (sync.conn && sync.conn.open) sync.conn.send(m); } catch (e) { /* 中継で届く */ } } else syncDirect(m); }
+}
+function setName(t) {
+  t = cleanName(t); $('nameInput').value = t; if (t === game.name && t) { nameNote(); return; }
+  game.name = t; if (t) game.names.set(rescue.me, t); else game.names.delete(rescue.me);
+  try { localStorage.setItem('dokadai-name', t); } catch (e) { /* 保存できない環境 */ }
+  game.dirty = !!t || game.rev > 0; game.tryAt = 0; sendNameDirect(); nameNote();
+}
+function nameNote() { $('nameNote').textContent = game.name ? `✅「${game.name}」で参加します` : '結果の発表で、みんなの画面に出ます。本名でなくてかまいません'; $('btnName').textContent = game.name ? '変える' : '決定'; }
+// 名前を中継に置く。部屋がまだなければ、できるまで待って送り直す
+function pushName(now) {
+  if (!game.dirty || game.sending || now < game.tryAt || !RELAY_DB_URL || !rescueRoom() || DEBUG_TITLE != null) return;
+  game.sending = true; game.dirty = false;
+  game.rev = Math.max(game.rev + 1, Math.floor((sharedNow() - Date.UTC(2026, 0, 1)) / 60000));
+  const body = Object.assign({}, ...myNameIds().map(id => packName(id, game.name, game.rev)));
+  fetch(hitsUrl() + '?print=silent', { method: 'PATCH', body: JSON.stringify(body) }).then(q => { if (!q.ok) throw 0; }).catch(() => { game.dirty = true; game.tryAt = performance.now() + 4000; }).finally(() => { game.sending = false; });
+}
+// 発表が終わったら、中継に残った名前を消す（消す書き込みはできない決まりなので、空で上書きする）
+async function wipeNames() {
+  if (PARAM_AUDIENCE || !RELAY_DB_URL || DEBUG_TITLE != null) return;
+  try {
+    const all = await (await fetch(hitsUrl())).json(), body = {};
+    for (const k in all || {}) if (/^nam[0-3]/.test(k) && all[k].n > 0) body[k] = { b: (Math.floor(all[k].b / NAME_REV) + 1) * NAME_REV, n: 0 };
+    if (Object.keys(body).length) await fetch(hitsUrl() + '?print=silent', { method: 'PATCH', body: JSON.stringify(body) });
+  } catch (e) { console.warn('名前を消せませんでした', e); }
+}
+function changeGameStage(s) {
+  if ((s === ST.STANDBY || s === ST.MAGIC || s === ST.BOSS) && game.name) game.dirty = true;   // 消されたあとに戻ってきたときのため、置き直す
+  if (s === ST.FINALE) wipeNames();
+}
+
+// ----- 助けた知らせ -----
+function showNews(text) { const e = $('news'); e.textContent = `💖 ${text}`; e.style.display = 'block'; game.newsAt = performance.now(); }
+// 発表者：ほぼ同時に助けられた人をまとめてから、全員に知らせる
+function queueNews(id) { if (!game.queue.length) game.queueAt = performance.now(); if (!game.queue.includes(id)) game.queue.push(id); }
+function takeNews(code) { const N = newsText(code); if (!N || N.seq === game.seen) return; game.seen = N.seq; showNews(N.text); }
+
+// ----- 結果 -----
+function takeResult(m) { if (m.id !== boss.id || !m.R || !Array.isArray(m.R.rows)) return; game.result = m.R; }
+function updateResult(now) {
+  const win = boss.on && bossPhase().id === 'win', t = win ? bossTime() : 0;
+  if (win && !PARAM_AUDIENCE && !game.sent && t > 1.5) {   // 最後の命中が届くのを少し待ってから、まとめて全員に送る
+    game.sent = true;
+    if (boss.myHits > 0) game.db[boss.me] = { b: boss.id, n: boss.myHits };   // 発表者の端末で戦った代表者の分
+    for (const [id, name] of game.names) if (!unpackName(game.db, id)) Object.assign(game.db, packName(id, name, 1));
+    game.result = buildResult(game.db, boss.id, gameStart()); syncDirect({ type: 'result', id: boss.id, R: game.result });
+    if (boss.myHits > 0 && RELAY_DB_URL) fetch(hitsUrl(boss.me) + '?print=silent', { method: 'PUT', body: JSON.stringify(game.db[boss.me]) }).catch(() => { /* 発表者の画面には出る */ });
+  }
+  // 参加者：直接の接続で届いていなければ、中継に置かれた数から自分で計算する（一度に集中しないよう、時間を少しずらす）
+  if (win && PARAM_AUDIENCE && !game.result && RELAY_DB_URL && PARAM_ROOM && t > 3) {
+    if (!game.askAt) game.askAt = now + Math.random() * 1500;
+    else if (now > game.askAt) {
+      game.askAt = now + 5000; const id = boss.id;
+      fetch(hitsUrl()).then(q => (q.ok ? q.json() : null)).then(db => { if (db && boss.id === id && !game.result) game.result = buildResult(db, id, gameStart()); }).catch(() => { /* 5秒後にもう一度 */ });
+    }
+  }
+  const show = win && t > 4 && !!game.result && !game.closed, inXR = renderer.xr.isPresenting, cv = $('result');
+  cv.style.display = show && !inXR ? 'block' : 'none';
+  if (show) {
+    const key = `${boss.id}|${game.result.rows.length}`; if (key !== game.resultKey) { game.resultKey = key; drawResult(cv, game.result); if (game.board) game.board.material.map.needsUpdate = true; }
+  }
+  if (show && inXR && !game.board) {
+    const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace;
+    game.board = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map, transparent: true, depthTest: false, depthWrite: false })); game.board.renderOrder = 15; scene.add(game.board);
+  }
+  if (game.board) { const b = game.board; b.visible = show && inXR; if (b.visible) { b.scale.set(1.15, 1.15 * cv.height / cv.width, 1); b.position.copy(pres.root.localToWorld(new THREE.Vector3(0, 0, -1.7))); b.rotation.y = pres.root.rotation.y; } }
+}
+function drawResult(cv, R) {
+  const top = R.rows.slice(0, 8), mine = R.rows.find(q => q.id === rescue.me); if (mine && !top.includes(mine)) top.push(mine);
+  const W = 860, rowH = 62, head = 150, H = head + 44 + Math.max(1, top.length) * rowH + 104, c = cv.getContext('2d'); cv.width = W; cv.height = H;
+  c.fillStyle = 'rgba(12,16,38,0.93)'; c.strokeStyle = '#ffd75e'; c.lineWidth = 6; c.beginPath(); if (c.roundRect) c.roundRect(4, 4, W - 8, H - 8, 30); else c.rect(4, 4, W - 8, H - 8); c.fill(); c.stroke();
+  c.textBaseline = 'middle';
+  const put = (t, x, y, f, color, align = 'left', max = 0) => { c.textAlign = align; c.font = `bold ${f}px sans-serif`; if (max) { const w = c.measureText(t).width; if (w > max) c.font = `bold ${f * max / w}px sans-serif`; } c.fillStyle = color; c.fillText(t, x, y); };
+  put('🏆 結果発表', W / 2, 56, 52, '#ffe27a', 'center'); put(`参加 ${R.rows.length}人　みんなのダメージ ${R.total}`, W / 2, 114, 30, '#e2e8f0', 'center', W - 60);
+  const y0 = head + 18; put('ダメージ', 600, y0, 24, '#94a3b8', 'right'); put('倒れた回数', 822, y0, 24, '#94a3b8', 'right');
+  top.forEach((q, i) => {
+    const y = y0 + 26 + rowH * (i + 0.5), me = q.id === rescue.me;
+    c.fillStyle = me ? 'rgba(255,215,94,0.24)' : i % 2 ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.08)'; c.fillRect(24, y - rowH / 2 + 3, W - 48, rowH - 6);
+    put(['🥇', '🥈', '🥉'][q.rank - 1] || `${q.rank}位`, 76, y, q.rank <= 3 ? 40 : 28, '#fff', 'center'); put((q.name || nameOf(q.id)) + (me ? '（あなた）' : ''), 124, y, 34, me ? '#ffe27a' : '#fff', 'left', 360);
+    put(q.damage, 600, y, 36, '#ffb45e', 'right'); put(`${q.downs}回`, 822, y, 32, '#a5c8ff', 'right');
+  });
+  if (!top.length) put('記録がありません', W / 2, y0 + 26 + rowH / 2, 30, '#cbd5e1', 'center');
+  put(R.saved ? `🥽 ${R.healer || 'ゴーグルの人'}が、のべ${R.saved}人を助けました` : '🥽 助けられた人はいませんでした', W / 2, H - 52, 32, '#ffb3d1', 'center', W - 60);
+}
+function updateGame(sec) {
+  const now = performance.now(); pushName(now); updateResult(now);
+  if (!PARAM_AUDIENCE && game.queue.length && now - game.queueAt > 300) {
+    game.news = { seq: ++game.newsSeq, who: nameOf(QUEST_ID), names: game.queue.splice(0).map(nameOf), at: now };
+    showNews(newsText(newsCode(game.news.seq, game.news.who, game.news.names, 60)).text); syncBroadcast();
+  }
+  if (now - game.newsAt > 4500 && $('news').style.display !== 'none') $('news').style.display = 'none';
+  const xrNow = renderer.xr.isPresenting; if (xrNow && !game.wasXR && game.name) { game.dirty = true; sendNameDirect(); } game.wasXR = xrNow;   // ゴーグルの人になったら、助ける人としても名前を置く
+  $('btnNameLate').style.display = PARAM_AUDIENCE && !game.name && magicStep(pres.step) && !xrNow && state.mode === 'present' ? 'block' : 'none';
+}
+{
+  const e = $('nameInput'); let old = ''; try { old = cleanName(localStorage.getItem('dokadai-name')); } catch (x) { /* 保存できない環境 */ }
+  for (const n of ['keydown', 'keyup']) e.addEventListener(n, (ev) => { ev.stopPropagation(); if (n === 'keydown' && ev.key === 'Enter' && !ev.isComposing) { setName(e.value); e.blur(); } });   // 文字を打っている間に、段階が進まないようにする
+  e.addEventListener('blur', () => setName(e.value)); $('btnName').addEventListener('click', () => { setName(e.value); if (!game.name) e.focus(); });
+  $('btnNameLate').addEventListener('click', () => { const t = window.prompt('ゲームで使う名前（8文字まで。本名でなくてかまいません）', ''); if (t) setName(t); });
+  $('result').addEventListener('click', () => { game.closed = true; });
+  nameNote(); if (old) setTimeout(() => setName(old), 0);   // 通信の用意（この下で作る）ができてから入れる
+}
 
 // ===== シーン2「VRの世界」：ゴーグルで見る立体映像 =====
 // 立体の映像はゴーグルだけ、音と平面版は発表者だけが読み込む。参加者のスマホは何も読み込まず、案内だけを出す
@@ -5282,7 +5506,7 @@ function ensureXRObjects() {
   xr.ready = true;
   for (let i = 0; i < 2; i++) {   // コントローラー（握る場所の位置と、ボタン・振動）
     const grip = renderer.xr.getControllerGrip(i);
-    grip.addEventListener('connected', (e) => { grip.userData.src = e.data; }); grip.addEventListener('disconnected', () => { grip.userData.src = null; });
+    grip.addEventListener('connected', (e) => { grip.userData.src = e.data; grip.userData.side = e.data && e.data.handedness; }); grip.addEventListener('disconnected', () => { grip.userData.src = null; });
     scene.add(grip); xr.grips.push(grip);
   }
   for (let i = 0; i < 2; i++) { const hand = renderer.xr.getHand(i); hand.addEventListener('connected', (e) => { hand.userData.side = e.data && e.data.handedness; }); scene.add(hand); xr.hands.push(hand); }
@@ -5309,7 +5533,7 @@ function drawXRPanel() {
     : sync.status;
   const nHands = xrPalms().length;
   ctx.font = '34px sans-serif'; ctx.fillStyle = '#cbd5e1';
-  ctx.fillText(magicStep(pres.step) ? rescueStateText() : pres.step === ST.ARVR && nHands ? '右手を握るとVR・別の景色、左手を握るとARに戻る' : `${movieStateText() || syncText}　手 ${nHands}本　${APP_VERSION}`.slice(0, 48), 28, 142);
+  ctx.fillText(magicStep(pres.step) ? rescueStateText() : pres.step === ST.ARVR && nHands ? '右手で握るとVR・別の景色、左手で握るとARに戻る' : `${movieStateText() || syncText}　手 ${nHands}本　${APP_VERSION}`.slice(0, 48), 28, 142);
   P.tex.needsUpdate = true;
 }
 
@@ -5463,9 +5687,10 @@ async function syncHost() {
       conn.on('open', () => {
         sync.conns.push(conn);
         conn.send(stepMessage());   // 今の段階をすぐ伝える
+        for (const [id, name] of game.names) conn.send({ type: 'name', id, name });
         setSyncStatus(`同期：接続 ${sync.conns.length}人`);
       });
-      conn.on('data', (d) => { if (d && d.type === 'hits') takeHits(d.id, d); else if (d && d.type === 'rescue') takeRescue(d.k, d, true); });   // ボス戦：参加者の命中の数
+      conn.on('data', (d) => { if (d && d.type === 'hits') takeHits(d.id, d); else if (d && d.type === 'rescue') takeRescue(d.k, d, true); else if (d && d.type === 'name') takeName(d.id, d.name); });   // ボス戦：参加者の命中の数
       const drop = () => { sync.conns = sync.conns.filter(c => c !== conn); setSyncStatus(`同期：接続 ${sync.conns.length}人`); };
       conn.on('close', drop); conn.on('error', drop);
     });
@@ -5629,8 +5854,8 @@ async function syncJoin(room) {
   const connect = () => {
     const conn = peer.connect(room, { reliable: true });
     sync.conn = conn;
-    conn.on('open', () => { sync.direct = true; refreshConnected(); });
-    conn.on('data', (msg) => { if (msg && msg.type === 'rescue') takeRescue(msg.k, msg, true); else applySyncMessage(msg, '直接'); });
+    conn.on('open', () => { sync.direct = true; refreshConnected(); sendNameDirect(); });
+    conn.on('data', (msg) => { if (msg && msg.type === 'rescue') takeRescue(msg.k, msg, true); else if (msg && msg.type === 'name') takeName(msg.id, msg.name); else if (msg && msg.type === 'result') takeResult(msg); else applySyncMessage(msg, '直接'); });
     const lost = (err) => {
       if (err && err.type === 'negotiation-failed') sync.why = '発表者は見つかりましたが、このWi-Fiでは直接つながりません。やり直し中…';
       sync.direct = false; refreshConnected(); clearTimeout(sync.retry); sync.retry = setTimeout(connect, sync.connected ? 15000 : 3000);   // 中継で届いていれば、ゆっくりやり直す

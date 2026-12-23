@@ -162,6 +162,22 @@ JS = r"""
     q.forEach(x => { x.locked = true; }); ok('つかまれている魂には、あとから人を足さない', joinSoul(q, 'new', n) === null && joinSoul(q, 'id3', n).ids.includes('id3')); }
   ok('魂の番号は1〜99で、同じ端末なら同じ', ['abc123', 'zzzzzz', '000000'].every(i => { const a = soulTag(i), b = soulTag(i); return a.num >= 1 && a.num <= 99 && a.num === b.num && a.color === b.color; }));
 
+  // ----- 5c. 倒れるたびに増える回数・練習・魂の場所・名前・知らせ・結果 -----
+  ok('倒れるたびに、握る回数が1回ずつ増える', [1, 2, 3, 7].map(d => beatsFor(d)).join() === '3,4,5,9');
+  { const h = makeHeartbeat(0, BATTLE, 5); for (let k = 0; k < 4; k++) h.squeeze(h.at(k)); const a = h.done(); h.squeeze(h.at(4)); ok('5回必要なら、4回では助からない', !a && h.done()); }
+  { const p = makePlayer(); p.floor = 1; const r = [p.hurt(0, 2), p.hurt(1, 2), p.hurt(2, 2)]; ok('練習では、何度受けても倒れない', r.every(x => x === 'hurt') && p.hp === 1); }
+  { const S = BATTLE.rescue.spot, D = Math.PI / 180, all = []; let near = 0;
+    for (let i = 0; i < 400; i++) { const a = pickSoulSpot([]), b = pickSoulSpot([a]), c = pickSoulSpot([a, b]); all.push(a, b, c); if (Math.min(Math.abs(a.az - b.az), Math.abs(a.az - c.az), Math.abs(b.az - c.az)) < 25 * D) near++; }
+    ok('魂の場所は決めた範囲の中', all.every(q => Math.abs(q.az) <= S.az[1] * D && q.dist >= S.dist[0] && q.dist <= S.dist[1] && q.y >= S.y[0] && q.y <= S.y[1]));
+    ok('魂は右にも左にも出て、ほとんど重ならない', all.filter(q => q.az > 40 * D).length > 200 && all.filter(q => q.az < -40 * D).length > 200 && near < 12, near); }
+  { const N = ['たろう', 'さくらんぼ太郎君だ', 'A', '😀😀😀😀', 'あ|い~う>え', '  ', '日本語'], back = N.map(t => { const c = cleanName(t), rev = Math.floor((Date.UTC(2028, 0, 1) - Date.UTC(2026, 0, 1)) / 60000), db = packName('abc123', c, rev); return [c, unpackName(db, 'abc123'), Object.keys(db).every(k => k.length === 10) && Object.values(db).every(d => Number.isSafeInteger(d.b) && d.n >= 0 && d.n <= 9999)]; });
+    ok('名前を数字に直して、元に戻せる', back.every(([a, b, c]) => a === b && c), JSON.stringify(back)); ok('名前は8文字まで。区切りの記号は除く', back[1][0] === 'さくらんぼ太郎君' && back[4][0] === 'あいうえ' && back[5][0] === '');
+    const db = { ...packName('abc123', 'さくらんぼ', 5), nam1abc123: { b: 4 * 2 ** 32, n: 5 } }; ok('書きかえの途中の名前は使わない', unpackName(db, 'abc123') === ''); }
+  { const L = ['あいうえおかきく', 'さくらんぼ太郎君', 'たろう', 'じろう'], c = newsCode(37, 'ゴーグルの人だよ', L, 26), t = newsText(c); ok('助けた知らせは、欄の長さに収まる', c.length <= 26 && t.seq === '1' && t.text === 'ゴーグルの人だよが、あいうえおかきくほか3人を助けました！', c + t.text);
+    ok('助けた知らせの文', newsText(newsCode(1, 'さくら', ['たろう'], 45)).text === 'さくらが、たろうを助けました！' && newsText(newsCode(1, 'さくら', ['たろう', 'じろう'], 45)).text === 'さくらが、たろうとじろうを助けました！'); }
+  { const db = { aaaa000001: { b: 100, n: 5 }, aaaa000002: { b: 100, n: 9 }, aaaa000003: { b: 50, n: 99 }, soul000001: { b: 1000, n: 5 }, soul000002: { b: 10, n: 7 }, heal000001: { b: 1000, n: 2 }, heal000002: { b: 10, n: 4 }, clk0000001: { b: 100, n: 0 }, ...packName('000002', 'たろう', 3), ...packName('quest0', 'さくら', 3) }, R = buildResult(db, 100, 900);
+    ok('結果：この回の人だけを、ダメージの多い順に並べる', R.rows.map(q => q.id).join() === '000002,000001' && R.rows[0].name === 'たろう' && R.total === 14, JSON.stringify(R)); ok('結果：前の回の、倒れた回数・助けた数は混ざらない', R.rows[0].downs === 0 && R.rows[1].downs === 2 && R.saved === 2 && R.healer === 'さくら'); }
+
   // ----- 6. ボス：体力・攻撃のダメージ・順番・間隔 -----
   const S = BOSS_SCENE, K = S.attacks, n = 300;
   ok('ボスの体力は人数×20', bossMaxHp(S, 1) === 20 && bossMaxHp(S, 7) === 140 && bossMaxHp(S, 30) === 600 && bossMaxHp(S, 0) === 20);
