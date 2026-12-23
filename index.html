@@ -63,6 +63,10 @@
   #cam { transition: opacity 1s; }
   #standby { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none; width: min(88vw, 460px); text-align: center; padding: 18px; }
   #movieFlat { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 4; display: none; }
+  #castBox { position: fixed; z-index: 4; display: none; overflow: hidden; background: #000; cursor: pointer; }
+  #castBox.small { left: 10px; bottom: 240px; width: min(22vw, 440px); aspect-ratio: 16 / 9; border: 2px solid #7fe3ff; border-radius: 10px; }
+  #castBox.full { inset: 0; }
+  #castBox video { width: 100%; height: 100%; object-fit: contain; display: block; }
   #movieNote { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; display: none; width: min(86vw, 420px); text-align: center; padding: 22px; font-size: 21px; font-weight: 700; line-height: 1.7; }
   #nameRow { margin-bottom: 16px; font-size: 15px; line-height: 1.7; }
   #nameRow input { width: 58%; padding: 11px; font-size: 19px; border-radius: 10px; border: 2px solid #64748b; background: #0f172a; color: #fff; text-align: center; }
@@ -134,12 +138,13 @@
 
 <div id="credit">キャンパス模型　建物：<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>／航空写真：出典 <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院ウェブサイト</a>（地理院タイル（空中写真）を加工して作成）</div>
 <video id="movieFlat" playsinline></video>
+<div id="castBox"><video id="castVideo" playsinline muted></video></div>
 <div id="movieNote" class="panel">🥽 VRの世界を上映中<br>前の画面を見てください</div>
 <div id="msg" class="panel"></div>
 <div id="err" class="panel" style="position:fixed;left:8px;right:8px;bottom:120px;z-index:9;display:none;font-size:12px;color:#fca5a5;white-space:pre-wrap;max-height:30vh;overflow:auto"></div>
 
 <div id="list" class="panel"></div>
-<div id="presBar"><button class="btn sub" id="btnPrev">◀ 戻る</button><button class="btn" id="btnNext">次へ ▶</button><button class="btn sub" id="btnCenter">正面に戻す</button><button class="btn sub" id="btnQR">QR</button></div>
+<div id="presBar"><button class="btn sub" id="btnPrev">◀ 戻る</button><button class="btn" id="btnNext">次へ ▶</button><button class="btn sub" id="btnCenter">正面に戻す</button><button class="btn sub" id="btnQR">QR</button><button class="btn sub" id="btnCast" style="display:none">🥽 Questの映像</button></div>
 <div id="news" class="panel"></div>
 <canvas id="result"></canvas>
 <button class="btn sub" id="btnNameLate">✏️ 名前を入れる</button>
@@ -199,7 +204,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-23-result1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-23-cast1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -4467,6 +4472,7 @@ function goStep(i, elapsed = 0) {
   if (newPalmMode) { clearTracks(); vis.persons = []; vis.hasMask = false; }   // 手だけを認識する段階では、前に認識した人の形を残さない
   if (s !== prev) changeMovieStage(s, prev);
   if (s !== prev) changeGameStage(s);
+  if (s !== prev) changeCastStage(s, prev);
   if (s !== prev && (magicStep(s) || magicStep(prev))) changeMagicStage(s, prev);
   if (s !== prev && (s === ST.CAMPUS || prev === ST.CAMPUS)) changeTurnStage(s === ST.CAMPUS);
   if (prev === ST.BOSS && s !== ST.BOSS) stopBoss();
@@ -5184,6 +5190,44 @@ function updateRescue(dt) {
 }
 function sfxHeart() { if (!bgm.on || !bgm.ctx || bgm.ctx.state !== 'running') return; sfxTone('sine', 78, 42, 0.16, 0.5); sfxTone('sine', 66, 38, 0.14, 0.3, 0.19); }
 
+// ===== Questの映像を、発表者の画面にだけ重ねて出す =====
+// Questの「キャスト」を受けているタブ（horizon.meta.com/casting）を選ぶと、その絵をこのページの上に出す。
+// 絵はこの端末の中で重ねるだけで、参加者のスマホにも中継にも送らず、録画もしない
+const cast = { stream: null, mode: '', back: '', busy: false, zoom: 1, ok: !PARAM_AUDIENCE && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) };
+const CAST_ORDER = ['small', 'full', ''];   // 押すたびに：すみに小さく → 全画面 → 出さない
+function setCast(mode) {
+  cast.mode = cast.stream ? mode : ''; const e = $('castBox');
+  e.className = cast.mode; e.style.display = cast.mode ? 'block' : 'none'; $('btnCast').classList.toggle('on', !!cast.mode);
+}
+function nextCast() { if (!cast.ok) return; if (!cast.stream) pickCast(); else { cast.back = ''; setCast(CAST_ORDER[(CAST_ORDER.indexOf(cast.mode) + 1) % 3]); } }
+function castMsg(t) { const e = $('news'); e.textContent = t; e.style.display = 'block'; game.newsAt = performance.now(); }
+async function pickCast() {   // タブを選ぶ。やめたときは、前の映像をそのまま残す
+  if (!cast.ok || cast.busy) return; cast.busy = true;
+  try {
+    const opt = { video: { displaySurface: 'browser', frameRate: { ideal: 30, max: 30 } }, audio: false, selfBrowserSurface: 'exclude' };
+    if (window.CaptureController) { opt.controller = new CaptureController(); }
+    const st = await navigator.mediaDevices.getDisplayMedia(opt);
+    try { if (opt.controller) opt.controller.setFocusBehavior('no-focus-change'); } catch (e) { /* 窓や画面を選んだときは使えない */ }
+    const old = cast.stream; cast.stream = st; if (old) old.getTracks().forEach(t => t.stop());
+    st.getVideoTracks()[0].addEventListener('ended', () => { if (cast.stream !== st) return; cast.stream = null; cast.back = ''; $('castVideo').srcObject = null; setCast(''); castMsg('🥽 Questの映像が止まりました（Gキーで選び直せます）'); });
+    $('castVideo').srcObject = st; $('castVideo').play().catch(() => {}); cast.back = ''; setCast(cast.mode || 'small');
+  } catch (e) { if (e && e.name !== 'NotAllowedError' && e.name !== 'AbortError') castMsg('🥽 Questの映像を出せませんでした。もう一度押してください'); }
+  finally { cast.busy = false; }
+}
+function zoomCast(d) {   // キャストのページの余白を切り落とすため、真ん中を大きくする
+  cast.zoom = Math.min(3, Math.max(1, cast.zoom + d)); $('castVideo').style.transform = `scale(${cast.zoom})`;
+  try { localStorage.setItem('dokadai-cast-zoom', cast.zoom.toFixed(2)); } catch (e) { /* 保存できない環境 */ }
+}
+// 「VRの世界」では、画質がよく音も出る平面の映像を見せるので、Questの映像はいったん隠して、終わったら戻す
+function changeCastStage(s, prev) {
+  if (s === ST.MOVIE) { cast.back = cast.mode; setCast(''); } else if (prev === ST.MOVIE && cast.back && !cast.mode) { setCast(cast.back); cast.back = ''; }
+}
+if (cast.ok) {
+  $('btnCast').style.display = 'inline-block'; $('btnCast').addEventListener('click', (e) => { e.currentTarget.blur(); nextCast(); });
+  $('castBox').addEventListener('click', () => { cast.back = ''; setCast(cast.mode === 'full' ? 'small' : 'full'); });
+  let z = 1; try { z = Number(localStorage.getItem('dokadai-cast-zoom')) || 1; } catch (e) { /* 保存できない環境 */ } zoomCast(z - 1);
+}
+
 // ===== 名前・助けた知らせ・ゲームの結果 =====
 // 名前は「スタンバイ」で入れてもらう。中継では、命中の数と同じ場所に数字へ直して置く（nam＋0〜3＋6文字）。フィナーレに進むと、発表者の端末が空で上書きして消す
 const game = { db: {}, names: new Map(), name: '', rev: 0, dirty: false, sending: false, tryAt: 0, news: null, newsSeq: 0, queue: [], seen: '', newsAt: -1e9, result: null, resultKey: '', askAt: 0, sent: false, closed: false, board: null };
@@ -5641,6 +5685,8 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'q' || e.key === 'Q') showQR();
   else if (e.key === 'b' || e.key === 'B') skipBoss();
   else if (e.key === 'v' || e.key === 'V') toggleFlat();
+  else if (e.key === 'g' || e.key === 'G') { if (!e.repeat) { if (e.shiftKey) pickCast(); else nextCast(); } }
+  else if (['+', ';', '-'].includes(e.key) && cast.mode) zoomCast(e.key === '-' ? -0.05 : 0.05);
   else if (e.key === 'c' || e.key === 'C') flipCamera();
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); trimAudio(e.key === 'ArrowUp' ? 0.05 : -0.05); }
 });
