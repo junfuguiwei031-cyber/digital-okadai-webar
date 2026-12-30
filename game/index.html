@@ -175,7 +175,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-23-room1-game';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-30-key1-game';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/game/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -3282,7 +3282,7 @@ async function pickCast() {   // タブを選ぶ。やめたときは、前の�
     const st = await navigator.mediaDevices.getDisplayMedia(opt);
     try { if (opt.controller) opt.controller.setFocusBehavior('no-focus-change'); } catch (e) { /* 窓や画面を選んだときは使えない */ }
     const old = cast.stream; cast.stream = st; if (old) old.getTracks().forEach(t => t.stop());
-    st.getVideoTracks()[0].addEventListener('ended', () => { if (cast.stream !== st) return; cast.stream = null; cast.back = ''; $('castVideo').srcObject = null; setCast(''); castMsg('🥽 Questの映像が止まりました（Gキーで選び直せます）'); });
+    st.getVideoTracks()[0].addEventListener('ended', () => { if (cast.stream !== st) return; cast.stream = null; cast.back = ''; $('castVideo').srcObject = null; setCast(''); castMsg('🥽 Questの映像が止まりました（Hキーで選び直せます）'); });
     $('castVideo').srcObject = st; $('castVideo').play().catch(() => {}); cast.back = ''; setCast(cast.mode || 'small');
   } catch (e) { if (e && e.name !== 'NotAllowedError' && e.name !== 'AbortError') castMsg('🥽 Questの映像を出せませんでした。もう一度押してください'); }
   finally { cast.busy = false; }
@@ -3575,7 +3575,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'r' || e.key === 'R') recenter();
   else if (e.key === 'q' || e.key === 'Q') showQR();
   else if (e.key === 'b' || e.key === 'B') skipBoss();
-  else if (e.key === 'g' || e.key === 'G') { if (!e.repeat) { if (e.shiftKey) pickCast(); else nextCast(); } }
+  else if (e.key === 'h' || e.key === 'H') { if (!e.repeat) { if (e.shiftKey) pickCast(); else nextCast(); } }   // G は、バリアに使っている
   else if (['+', ';', '-'].includes(e.key) && cast.mode) zoomCast(e.key === '-' ? -0.05 : 0.05);
   else if (e.key === 'c' || e.key === 'C') flipCamera();
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); trimAudio(e.key === 'ArrowUp' ? 0.05 : -0.05); }
