@@ -1,0 +1,93 @@
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="s-bell" viewBox="0 0 400 520">
+    <path d="M166 58C150 20 178 2 200 2s50 18 34 56h-16c12-26 0-38-18-38s-30 12-18 38z" fill="#1c1613"/>
+    <path d="M92 112C100 70 142 50 200 50s100 20 108 62c8 116 14 222 30 330l14 36H48l14-36c16-108 22-214 30-330z" fill="#2f6f60" stroke="#1c1613" stroke-width="8" stroke-linejoin="round"/>
+    <path d="M288 84c12 8 18 17 20 28 8 116 14 222 30 330l14 36h-58c-6-130-4-280-6-394z" fill="#22564a"/>
+    <path d="M62 442h276l14 36H48z" fill="#173f38"/>
+    <path d="M92 112h216M88 156h224M71 384h258" fill="none" stroke="#6fae97" stroke-width="4"/>
+    <path d="M146 156v228M254 156v228" fill="none" stroke="#6fae97" stroke-width="4"/>
+    <g fill="#6fae97"><circle cx="106" cy="180" r="6"/><circle cx="125" cy="180" r="6"/><circle cx="104" cy="202" r="6"/><circle cx="124" cy="202" r="6"/><circle cx="102" cy="224" r="6"/><circle cx="123" cy="224" r="6"/><circle cx="275" cy="180" r="6"/><circle cx="294" cy="180" r="6"/><circle cx="276" cy="202" r="6"/><circle cx="296" cy="202" r="6"/><circle cx="277" cy="224" r="6"/><circle cx="298" cy="224" r="6"/></g>
+    <g fill="none" stroke="#6fae97" stroke-width="4"><circle cx="200" cy="413" r="20"/><circle cx="200" cy="413" r="7"/></g>
+    <path d="M48 478h304" stroke="#1c1613" stroke-width="8" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="s-log" viewBox="0 -450 300 540">
+    <path d="M70-2000v2034M224-2000v2034" stroke="#1c1613" stroke-width="7"/>
+    <path d="M22 32h274v48H22z" fill="#8a321c" stroke="#1c1613" stroke-width="6"/>
+    <path d="M44 48h84M150 62h96M196 45h58" stroke="#5e2012" stroke-width="4" stroke-linecap="round"/>
+    <ellipse cx="22" cy="56" rx="14" ry="24" fill="#f6e7c4" stroke="#1c1613" stroke-width="6"/>
+    <path d="M62 32v48M78 32v48M216 32v48M232 32v48" stroke="#f6e7c4" stroke-width="5"/>
+  </symbol>
+</defs></svg>
+
+<div id="start">
+  <div class="bellBox"><span class="rings"><i></i><i></i><i></i></span><svg class="bell"><use href="#s-bell"/></svg><svg class="log"><use href="#s-log"/></svg>
+    <h1><span class="t1">デジタル岡大</span><span class="t2">魔法バトル</span></h1></div>
+  <div class="say">
+    <p class="lead">手の形で魔法を出して、みんなでボスを倒すゲームです。カメラに手を映して遊びます。</p>
+    <div id="lineBanner">LINEアプリの中のブラウザで開いています。カメラが使えないことがあるので、<a id="lineOpen" href="#">Safari／Chromeで開き直す</a>か、右上のメニューから「ブラウザで開く」を選んでください。</div>
+    <p id="secureWarn" class="warn" style="display:none">このページは https で開かれていないため、カメラが使えません。スマホで試すときは https のURLで開いてください。</p>
+    <button class="btn" id="btnPresent">ゲームを始める</button>
+    <p class="fine">始める前に、カメラなどの使用許可をお願いする画面が出ます。カメラの映像はこの端末の中だけで使われ、どこにも送信・保存されません。</p>
+    <p class="fine">曲・効果音の一部：Geminiで生成</p>
+  </div>
+</div>
+
+<div id="perm">
+  <div class="card">
+    <h2>ゲームを始めるための許可</h2>
+    <p>下の項目をそれぞれ「許可する」と、スマホの確認画面が出ます。確認画面では「許可」を選んでください。</p>
+    <div id="permRows"></div>
+    <button class="btn" id="btnPermAll">まとめて許可する</button>
+    <button class="btn" id="btnPermGo" disabled>ゲームを始める</button>
+    <button class="btn sub" id="btnPermReload" style="display:none">設定を直したので、ページを読み込み直す</button>
+    <button class="btn sub" id="btnPermBack">戻る</button>
+    <p class="fine">カメラの映像はこの端末の中だけで使われ、どこにも送信・保存されません。</p>
+  </div>
+</div>
+
+<div id="castBox"><video id="castVideo" playsinline muted></video></div>
+
+<div id="omen" aria-hidden="true"><span class="rings"><i></i><i></i><i></i></span><svg class="bell"><use href="#s-bell"/></svg><svg class="log"><use href="#s-log"/></svg></div>
+<div id="lordName" aria-hidden="true"></div>
+<div id="whisper"></div>
+<div id="banner" role="status"><b></b><span></span></div>
+
+<div id="top">
+  <div id="gauge"><div class="nm"><b></b><span></span></div><div class="bar"></div></div>
+  <div id="hud"><div id="nearest"></div></div>
+</div>
+<div id="presBar"><button class="btn" id="btnNext"></button></div>
+<div id="side"><button id="btnMenu" type="button" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>メニュー</span></button><button id="btnSound" type="button" aria-label="音を出す"></button><button class="btn" id="btnXR">ゴーグルで見る</button></div>
+<div id="menu" role="group" aria-label="メニュー">
+  <button class="mi host" id="btnPrev"><svg viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7"/></svg>前にもどる</button>
+  <button class="mi host" id="btnNextM"><svg viewBox="0 0 24 24"><path d="M10 5l7 7-7 7"/></svg><span></span></button>
+  <button class="mi" id="btnBossSkip" style="display:none"><svg viewBox="0 0 24 24"><path d="M5 5l7 7-7 7M13 5l7 7-7 7"/></svg>ボス戦を進める</button>
+  <button class="mi host" id="btnCenter"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/></svg>正面に戻す</button>
+  <button class="mi" id="btnAlign" style="display:none"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6"/></svg>正面に合わせる</button>
+  <button class="mi" id="btnCam" style="display:none"><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 14-3M20 15a8 8 0 0 1-14 3M18 2v4h-4M6 22v-4h4"/></svg>カメラ切り替え</button>
+  <button class="mi" id="btnNameLate" style="display:none"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg>名前を入れる</button>
+  <button class="mi host" id="btnQR"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2M20 14v6h-6"/></svg>QRコードで呼ぶ</button>
+  <button class="mi host" id="btnCast" style="display:none"><svg viewBox="0 0 24 24"><path d="M3 8h18v9h-6l-3-3-3 3H3z"/></svg>Questの映像</button>
+  <details id="more"><summary>くわしい情報</summary><div id="status"></div><div id="status2"></div></details>
+</div>
+
+<div id="msg" role="status"></div>
+<div id="news" role="status"></div>
+<div id="err"></div>
+
+<div id="battle">
+  <button id="btnBarrier" type="button" aria-label="押している間、手のひらを相手へ向けるとバリア"><svg class="skin" viewBox="0 0 100 100"></svg><span class="lab"></span></button>
+  <div id="tray"><div id="hearts" role="img"></div><button id="btnGuide" type="button" aria-expanded="false">魔法の出し方</button><div id="spells"></div></div>
+</div>
+<div id="spellGuide"><div class="tabs" role="group" aria-label="知りたい魔法"></div><div class="steps"></div></div>
+
+<canvas id="result"></canvas>
+<div id="board" role="dialog" aria-label="結果発表"></div>
+
+<div id="standby">
+  <div id="nameRow"><label for="nameInput">ゲームで使う名前（8文字まで）</label><div class="in"><input id="nameInput" type="text" maxlength="8" autocomplete="off" placeholder="ニックネーム"><button class="btn sub" id="btnName">決定</button></div><div id="nameNote"></div></div>
+  <div id="faceRow"><div id="faceText"></div><button class="btn sub" id="btnFace"></button></div>
+  <details id="bgmRow"><summary>曲を選び直す</summary><div id="bgmName"></div><div class="bgmBtns"><button class="btn sub small" id="btnBgmMomo">桃Shadowの曲</button><button class="btn sub small" id="btnBgmSontyou">雷帝ロードビレッジの曲</button><button class="btn sub small" id="btnAudioLate">曲を遅らせる</button><button class="btn sub small" id="btnAudioEarly">曲を早める</button></div><input type="file" id="bgmFile" accept="audio/*" style="display:none"></details>
+</div>
+<div id="end"><b>おしまい</b><small id="endNote"></small></div>
+<div id="qrBox"><div class="card"><b>スマホで参加しよう</b><canvas id="qrCanvas"></canvas><p id="qrUrl"></p><p>画面をタップすると閉じます</p></div></div>

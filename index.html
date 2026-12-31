@@ -149,7 +149,7 @@
 <canvas id="result"></canvas>
 <button class="btn sub" id="btnNameLate">✏️ 名前を入れる</button>
 <div id="standby" class="panel"><div id="nameRow">ゲームで使う名前（8文字まで）<br><input id="nameInput" type="text" maxlength="8" autocomplete="off" placeholder="ニックネーム"><button class="btn" id="btnName">決定</button><div id="nameNote"></div></div><div id="faceText"></div><button class="btn" id="btnFace"></button>
-  <div id="bgmRow"><span id="bgmName" style="white-space:pre-line"></span><br><button class="btn small sub" id="btnBgmPick">タイトルの曲</button><button class="btn small sub" id="btnBgmMomo">桃Shadowの曲</button><button class="btn small sub" id="btnBgmSontyou">ロード・ビレッジ-オリジンの曲</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><br><button class="btn small sub" id="btnAudioLate">曲を遅らせる</button><button class="btn small sub" id="btnAudioEarly">曲を早める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
+  <div id="bgmRow"><span id="bgmName" style="white-space:pre-line"></span><br><button class="btn small sub" id="btnBgmPick">タイトルの曲</button><button class="btn small sub" id="btnBgmMomo">桃Shadowの曲</button><button class="btn small sub" id="btnBgmSontyou">雷帝ロードビレッジの曲</button><button class="btn small sub" id="btnBgmTest">試しに鳴らす／止める</button><br><button class="btn small sub" id="btnAudioLate">曲を遅らせる</button><button class="btn small sub" id="btnAudioEarly">曲を早める</button><input type="file" id="bgmFile" accept="audio/*" style="display:none"></div></div>
 <button class="btn sub" id="btnSound">🔇 音を出す</button>
 <button id="btnBarrier" type="button"></button>
 <button class="btn sub" id="btnCam">🔄 カメラ切り替え</button>
@@ -204,7 +204,7 @@ const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VERSI
 const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 const GESTURE_MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 const DETECT_INTERVAL_MS = 70;
-const APP_VERSION = 'v2026-12-30-key1';   // 表示中の版（更新が反映されたかの確認用）
+const APP_VERSION = 'v2026-12-31-name1';   // 表示中の版（更新が反映されたかの確認用）
 const PUBLIC_URL = 'https://junfuguiwei031-cyber.github.io/digital-okadai-webar/';   // 公開ページ。手元の確認ページ（localhost）で出すQRにも、この住所を入れる
 const QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 const PEER_LIB = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';   // 発表者と参加者の同期用（端末どうしを直接つなぐ）
@@ -1464,7 +1464,7 @@ const BOSS_SCENE = {
   // attacks：使う攻撃（順番は毎回ランダム。同じものは続けて2回まで）、first：戦いが始まってから最初の攻撃まで、gap：攻撃が終わってから次に動き出すまで（最短・最長。どれも秒）
   bosses: {
     momo: { name: '桃Shadow', label: '第1戦', url: 'models/mdl_boss_momo_v02.glb', chest: 0.5, color: '#ff4a3a', attacks: ['slashH', 'slashV'], first: 1.8, gap: [0.3, 0.9] },
-    sontyou: { name: 'ロード・ビレッジ-オリジン', en: 'Lord Village origin', label: '最終戦', url: 'models/mdl_boss_sontyou_v03.glb', chest: 0.68, color: '#ffd76a', attacks: ['beam', 'thunder', 'orb'], first: 2.8, gap: [0.3, 0.9] },
+    sontyou: { name: '雷帝ロードビレッジ', en: 'Thunder Emperor Lord Village', label: '最終戦', url: 'models/mdl_boss_sontyou_v03.glb', chest: 0.68, color: '#ffd76a', attacks: ['beam', 'thunder', 'orb'], first: 2.8, gap: [0.3, 0.9] },
   },
   // 攻撃。release：動き出してから放つまで、fly：届くまで、hold：出し続ける長さ（どれも秒）、deflect：風の刃ではじけるか、damage：防げなかったときに減る自分の体力
   attacks: {
@@ -3290,7 +3290,7 @@ const PRES_STEPS = [
   { name: 'VRの世界（ゴーグルで見る映像）' },
   { name: 'ARとは②（VRが消えてARだけ残る）' },
   { name: '魔法の練習（3つの魔法・バリア・パリィ）' },
-  { name: 'ボス戦（桃Shadow → ロード・ビレッジ-オリジン）' },
+  { name: 'ボス戦（桃Shadow → 雷帝ロードビレッジ）' },
   { name: 'キャンパス模型とマスコット（手のひらで回す）' },
   { name: 'フィナーレ' }
 ];
@@ -3801,7 +3801,7 @@ function renderStandby() {
   $('faceText').textContent = pres.faceBtn ? '✅ 正面に合わせました。このままお待ちください' : 'スマホを前のモニターに向けて、「正面に合わせる」を押してください';
   $('btnFace').textContent = pres.faceBtn ? 'もう一度合わせる' : '正面に合わせる';
   $('bgmRow').style.display = PARAM_AUDIENCE ? 'none' : 'block';
-  $('bgmName').textContent = ['title', 'momo', 'sontyou'].map((k, i) => `${['タイトル', '桃Shadow', 'ロード・ビレッジ-オリジン'][i]}の曲：${bgm.songs[k] && bgm.songs[k].buf ? bgm.songs[k].name : 'なし（音なしで進みます）'}`).join('\n') + `\n曲のタイミング：${audioTrim.sec > 0 ? '+' : ''}${audioTrim.sec.toFixed(2)}秒`;
+  $('bgmName').textContent = ['title', 'momo', 'sontyou'].map((k, i) => `${['タイトル', '桃Shadow', '雷帝ロードビレッジ'][i]}の曲：${bgm.songs[k] && bgm.songs[k].buf ? bgm.songs[k].name : 'なし（音なしで進みます）'}`).join('\n') + `\n曲のタイミング：${audioTrim.sec > 0 ? '+' : ''}${audioTrim.sec.toFixed(2)}秒`;
   $('btnBgmTest').style.display = bgm.songs.title && bgm.songs.title.buf ? 'inline-block' : 'none';
 }
 
