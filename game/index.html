@@ -102,6 +102,7 @@
     <p id="secureWarn" class="warn" style="display:none">このページは https で開かれていないため、カメラが使えません。スマホで試すときは https のURLで開いてください。</p>
     <button class="btn" id="btnPresent" style="background:#9333ea">ゲームを始める</button>
     <p style="font-size:12px">始める前に、カメラなどの使用許可をお願いする画面が出ます。カメラの映像はこの端末の中だけで使われ、どこにも送信・保存されません。</p>
+    <p style="font-size:12px">曲：Geminiで生成</p>
   </div>
 </div>
 
@@ -960,8 +961,8 @@ const BOSS_SCENE = {
   },
   // BGM。file：この場所にあれば使う（公開ページには置かない）、volume：大きさ、loop：曲の終わりまで来たら戻る秒数
   bgm: {
-    momo: { file: 'BGM 効果音/openmindaudio-japanese-gaming-boss-battle-music-624650.mp3', volume: 0.6, loop: 11 },
-    sontyou: { file: 'BGM 効果音/johnnybacon156-the-final-hour-467327.mp3', volume: 0.8, loop: 12.88 },
+    momo: { file: 'game/songs/momo.mp3', volume: 0.6, skip: 0.1, loop: 6.1, end: 114.1, loopPicked: 11 },
+    sontyou: { file: 'game/songs/sontyou.mp3', volume: 0.8, loop: 38.47, end: 166.47, loopPicked: 12.88 },
   },
   sfxVolume: 0.5,
 };
@@ -2504,10 +2505,10 @@ function unlockBgm() {
 // 曲を1つ読み込む（key：title・momo・sontyou）
 async function loadSong(key, file) {
   const S = bgm.songs[key] = bgm.songs[key] || { buf: null, name: '' };
-  let data = null, name = '';
-  if (!PARAM_AUDIENCE) { try { const f = await bgmStore('readonly', s => s.get(key)); if (f) { data = await f.data.arrayBuffer(); name = f.name; } } catch (e) { /* 保存が使えない環境 */ } }
-  if (!data && file) { try { const r = await fetch(encodeURI(file)); if (r.ok) { data = await r.arrayBuffer(); name = file.split('/').pop(); } } catch (e) { /* 読めなければ音なし */ } }
-  try { if (data && bgm.ctx && !S.buf) { S.buf = await bgm.ctx.decodeAudioData(data); S.name = name; } } catch (e) { S.name = ''; }
+  let data = null, name = '', own = false;
+  if (!PARAM_AUDIENCE) { try { const f = await bgmStore('readonly', s => s.get('game-' + key)); if (f) { data = await f.data.arrayBuffer(); name = f.name; } } catch (e) { /* 保存が使えない環境 */ } }
+  if (!data && file) { try { const r = await fetch(encodeURI(file)); if (r.ok) { data = await r.arrayBuffer(); name = 'ゲームの曲（Geminiで生成）'; own = true; } } catch (e) { /* 読めなければ音なし */ } }
+  try { if (data && bgm.ctx && !S.buf) { const buf = await bgm.ctx.decodeAudioData(data); if (S.buf) return; S.loop = own ? joinLoop(buf, BOSS_SCENE.bgm[key]) : null; S.buf = buf; S.name = name; } } catch (e) { S.name = ''; }
   renderStandby();
 }
 function loadBgm() {
@@ -2538,10 +2539,10 @@ $('btnAudioLate').addEventListener('click', () => trimAudio(-0.05));
 function playSong(id, t) {
   const S = bgm.songs[id], B = BOSS_SCENE.bgm[id]; stopBgm(0.3);
   if (!bgm.on || !S || !S.buf || !bgm.ctx) return;
-  const c = bgm.ctx, n = c.currentTime, D = S.buf.duration, src = c.createBufferSource(), out = c.createGain();
-  src.buffer = S.buf; src.loop = true; src.loopStart = B.loop; src.loopEnd = D; src.connect(out); out.connect(c.destination);
+  const c = bgm.ctx, n = c.currentTime, D = S.loop ? S.loop.end : S.buf.duration, L = S.loop ? B.loop : B.loopPicked, src = c.createBufferSource(), out = c.createGain();
+  src.buffer = S.buf; src.loop = true; src.loopStart = L; src.loopEnd = D; src.connect(out); out.connect(c.destination);
   out.gain.setValueAtTime(0, n); out.gain.linearRampToValueAtTime(B.volume, n + 0.06);
-  t += audioLead(); src.start(n + Math.max(0, -t), t < 0 ? 0 : t < D ? t : B.loop + (t - D) % (D - B.loop)); bgm.src = src; bgm.out = out; bgm.song = id;
+  t += audioLead() + (S.loop ? S.loop.skip : 0); src.start(n + Math.max(0, -t), t < 0 ? 0 : t < D ? t : L + (t - D) % (D - L)); bgm.src = src; bgm.out = out; bgm.song = id;
 }
 function stopBgm(fade = 0.6) {
   if (!bgm.src) return;
@@ -2556,7 +2557,7 @@ $('bgmFile').addEventListener('change', async (e) => {
   try {
     const key = bgm.pick || 'momo';
     bgm.songs[key] = { buf: await bgm.ctx.decodeAudioData(await f.arrayBuffer()), name: f.name };
-    await bgmStore('readwrite', s => s.put({ name: f.name, data: f }, key)).catch(() => {});
+    await bgmStore('readwrite', s => s.put({ name: f.name, data: f }, 'game-' + key)).catch(() => {});
   } catch (err) { showMsg('この曲は読み込めませんでした。別のファイルを選んでください', 5000); }
   e.target.value = ''; renderStandby();
 });
@@ -3849,6 +3850,13 @@ $('btnSound').addEventListener('click', async () => {
 
 // ===== 描画ループ =====
 let frameCount = 0;
+// 用意した曲の継ぎ目をなめらかにする（終わりの0.03秒を、戻る場所の直前の音へ少しずつ変える）
+function joinLoop(buf, B) {
+  if (!B.end || B.end > buf.duration) return null;
+  const n = Math.round(0.03 * buf.sampleRate), a = Math.round(B.loop * buf.sampleRate) - n, b = Math.round(B.end * buf.sampleRate) - n;
+  for (let c = 0; c < buf.numberOfChannels; c++) { const x = buf.getChannelData(c); for (let i = 0; i < n; i++) { const g = (i + 1) / n; x[b + i] = x[b + i] * (1 - g) + x[a + i] * g; } }
+  return { skip: B.skip || 0, end: B.end };
+}
 renderer.setAnimationLoop(() => {
   try {
     const inXR = renderer.xr.isPresenting;   // ゴーグルの表示中は、頭の動きが自動でカメラに反映される

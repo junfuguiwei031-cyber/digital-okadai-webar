@@ -202,6 +202,7 @@ def build(text):
     <p id="secureWarn" class="warn" style="display:none">このページは https で開かれていないため、カメラが使えません。スマホで試すときは https のURLで開いてください。</p>
     <button class="btn" id="btnPresent" style="background:#9333ea">ゲームを始める</button>
     <p style="font-size:12px">始める前に、カメラなどの使用許可をお願いする画面が出ます。カメラの映像はこの端末の中だけで使われ、どこにも送信・保存されません。</p>
+    <p style="font-size:12px">曲：Geminiで生成</p>
   </div>
 </div>
 
@@ -338,6 +339,25 @@ function onOrientation(e) {
     P.drop("$('btnSound')")
     i = next(i for i, (_, c) in enumerate(P.js) if c.startswith("$('bgmFile')"))
     P.js[i] = (P.js[i][0], P.js[i][1].replace("bgm.pick || 'title'", "bgm.pick || 'momo'"))
+
+    # ゲームに最初から入れておく2曲（Gemini で作ったもの。game/songs/）
+    # skip：曲の頭の無音を飛ばす秒数、loop・end：end まで来たら loop へ戻る。どれも曲の小節の頭に合わせてある。loopPicked：自分で選んだ曲のときに戻る秒数
+    P.edit('BOSS_SCENE',
+           ("momo: { file: 'BGM 効果音/openmindaudio-japanese-gaming-boss-battle-music-624650.mp3', volume: 0.6, loop: 11 }", "momo: { file: 'game/songs/momo.mp3', volume: 0.6, skip: 0.1, loop: 6.1, end: 114.1, loopPicked: 11 }"),
+           ("sontyou: { file: 'BGM 効果音/johnnybacon156-the-final-hour-467327.mp3', volume: 0.8, loop: 12.88 }", "sontyou: { file: 'game/songs/sontyou.mp3', volume: 0.8, loop: 38.47, end: 166.47, loopPicked: 12.88 }"))
+    P.js.append(('// 用意した曲の継ぎ目をなめらかにする（終わりの0.03秒を、戻る場所の直前の音へ少しずつ変える）', r'''function joinLoop(buf, B) {
+  if (!B.end || B.end > buf.duration) return null;
+  const n = Math.round(0.03 * buf.sampleRate), a = Math.round(B.loop * buf.sampleRate) - n, b = Math.round(B.end * buf.sampleRate) - n;
+  for (let c = 0; c < buf.numberOfChannels; c++) { const x = buf.getChannelData(c); for (let i = 0; i < n; i++) { const g = (i + 1) / n; x[b + i] = x[b + i] * (1 - g) + x[a + i] * g; } }
+  return { skip: B.skip || 0, end: B.end };
+}'''))
+    P.edit('loadSong',
+           ("let data = null, name = '';", "let data = null, name = '', own = false;"),
+           ('s.get(key)', "s.get('game-' + key)"),   # 前に選んだ曲（本体と共通の場所）より、用意した曲を先に使う
+           ("name = file.split('/').pop();", "name = 'ゲームの曲（Geminiで生成）'; own = true;"),
+           ('S.buf = await bgm.ctx.decodeAudioData(data); S.name = name;', 'const buf = await bgm.ctx.decodeAudioData(data); if (S.buf) return; S.loop = own ? joinLoop(buf, BOSS_SCENE.bgm[key]) : null; S.buf = buf; S.name = name;'))
+    P.edit('playSong', ('D = S.buf.duration,', 'D = S.loop ? S.loop.end : S.buf.duration, L = S.loop ? B.loop : B.loopPicked,'), ('src.loopStart = B.loop;', 'src.loopStart = L;'), ('B.loop + (t - D) % (D - B.loop)', 'L + (t - D) % (D - L)'), ('t += audioLead();', 't += audioLead() + (S.loop ? S.loop.skip : 0);'))
+    P.js[i] = (P.js[i][0], P.js[i][1].replace('data: f }, key)', "data: f }, 'game-' + key)"))
 
     # ---------- 進み方 ----------
     P.edit('renderStandby', (" && DEBUG_TITLE == null", ''),
